@@ -10,6 +10,10 @@ export type Segment =
   | { type: "omitted"; text: string; mark: string; before: string; after: string };
 
 export const OMIT_MARK = "(中略)";
+/** 冒頭を飛ばしたとき */
+export const HEAD_OMIT_MARK = "(前略)";
+/** 末尾を飛ばしたとき */
+export const TAIL_OMIT_MARK = "(後略)";
 export const ALL_OMIT_MARK = "(全略)";
 
 // 句読点・括弧の隣には空白を入れない（「おまえがか？」(中略)、(中略)「ただ、）
@@ -71,7 +75,8 @@ export function renderSplice(tokens: Token[], result: SpliceResult): Segment[] {
     const before = prev?.type === "kept" && !NO_SPACE_BEFORE_MARK.test(prev.text) ? " " : "";
     const after =
       next?.type === "kept" && next.text !== "" && !NO_SPACE_AFTER_MARK.test(next.text) ? " " : "";
-    segments.push({ type: "omitted", text: before + OMIT_MARK + after, mark: OMIT_MARK, before, after });
+    const mark = !prev ? HEAD_OMIT_MARK : !next ? TAIL_OMIT_MARK : OMIT_MARK;
+    segments.push({ type: "omitted", text: before + mark + after, mark, before, after });
   });
   return segments;
 }

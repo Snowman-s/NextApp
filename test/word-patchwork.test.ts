@@ -6,7 +6,14 @@ import assert from "node:assert/strict";
 import kuromoji, { IpadicFeatures, Tokenizer } from "kuromoji";
 import { Granularity, normalizeTokens, splitPieces, Token } from "../src/others/word-patchwork/units";
 import { canJoin, MARK_CHARS, prepare, splice, SpliceDoc } from "../src/others/word-patchwork/splice";
-import { ALL_OMIT_MARK, OMIT_MARK, renderSplice, segmentsToText } from "../src/others/word-patchwork/render";
+import {
+  ALL_OMIT_MARK,
+  HEAD_OMIT_MARK,
+  OMIT_MARK,
+  renderSplice,
+  segmentsToText,
+  TAIL_OMIT_MARK,
+} from "../src/others/word-patchwork/render";
 
 let tokenizer: Tokenizer<IpadicFeatures>;
 
@@ -55,6 +62,10 @@ const INPUTS = [
 const tokensOf = (text: string): Token[] => normalizeTokens(tokenizer.tokenize(text));
 
 const countOf = (s: string, ch: string) => s.split(ch).length - 1;
+
+const MARKS = /\((前略|中略|後略)\)/g;
+/** (前略)・(中略)・(後略) を除いた本文 */
+const stripMarks = (out: string) => out.replace(MARKS, "");
 
 /** 位置 at から始まるトークン列の表層形 */
 const textAt = (doc: SpliceDoc, start: number, end: number) =>
@@ -109,7 +120,13 @@ function checkSpans(doc: SpliceDoc, text: string, length: number, seed: number) 
   });
 
   // 括弧の数: 入力で釣り合っていれば出力でも釣り合う
-  const body = out.split(OMIT_MARK).join("");
+  // 冒頭を飛ばしたら (前略) で始まり、末尾を飛ばしたら (後略) で終わる。それ以外は (中略)
+  const first = res.spans[0];
+  const last = res.spans[res.spans.length - 1];
+  assert.equal(out.startsWith(HEAD_OMIT_MARK), doc.prefix[first.start] > 0, label);
+  assert.equal(out.endsWith(TAIL_OMIT_MARK), doc.prefix[doc.n] > doc.prefix[last.end], label);
+  assert.ok(countOf(out, HEAD_OMIT_MARK) <= 1 && countOf(out, TAIL_OMIT_MARK) <= 1, label);
+  const body = stripMarks(out);
   for (const [o, c] of [["「", "」"], ["(", ")"]]) {
     if (countOf(text, o) === countOf(text, c)) assert.equal(countOf(body, o), countOf(body, c), label);
   }
@@ -137,7 +154,7 @@ describe("splice", () => {
             const { out, label } = checkSpans(doc, text, length, seed);
             // (中略) を除けば原文の部分列
             let pos = 0;
-            for (const ch of out.split(OMIT_MARK).join("").replace(/\s/g, "")) {
+            for (const ch of stripMarks(out).replace(/\s/g, "")) {
               pos = text.indexOf(ch, pos) + 1;
               assert.ok(pos > 0, label);
             }
@@ -161,12 +178,13 @@ describe("splice", () => {
     }
   });
 
-  test("出力の文字数は (中略) を 4 文字として数える", () => {
+  test("出力の文字数は (前略)・(中略)・(後略) を 4 文字として数える", () => {
     const doc = prepare(tokensOf(MELOS), "bunsetsu");
     const res = splice(doc, 80, 1);
     const out = segmentsToText(renderSplice(doc.tokens, res));
-    const marks = countOf(out, OMIT_MARK);
-    assert.equal(res.outputChars, Array.from(out.split(OMIT_MARK).join("").replace(/\s/g, "")).length + marks * MARK_CHARS);
+    const marks = (out.match(MARKS) ?? []).length;
+    assert.ok(countOf(out, OMIT_MARK) > 0);
+    assert.equal(res.outputChars, Array.from(stripMarks(out).replace(/\s/g, "")).length + marks * MARK_CHARS);
   });
 
   test("はしょれメロスの継ぎ目がつながる（単語単位）", () => {

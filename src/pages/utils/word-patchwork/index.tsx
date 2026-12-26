@@ -390,7 +390,7 @@ export default function WordPatchwork() {
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
               {result.originalChars.toLocaleString()} 文字 → {result.outputChars.toLocaleString()} 文字
-              （空白を除き、(中略) も数えます）{updating && " 更新中…"}
+              （空白を除き、(中略) なども数えます）{updating && " 更新中…"}
             </Typography>
             <ResultView result={result} />
           </>

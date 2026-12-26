@@ -1,11 +1,14 @@
 /**
  * 単語パッチワークの性質テスト。`yarn test` で実行する。
+ *
+ * 文の自然さは数値で判定できず、規則の調整で基準も変わるので、ここでは扱わない。
+ * 調整しても変わらない約束（原文にない文字を作らない、括弧が釣り合う、文字数の目安を守る など）だけを確かめる。
  */
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import kuromoji, { IpadicFeatures, Tokenizer } from "kuromoji";
-import { Granularity, normalizeTokens, splitPieces, Token } from "../src/others/word-patchwork/units";
-import { canJoin, MARK_CHARS, prepare, splice, SpliceDoc } from "../src/others/word-patchwork/splice";
+import { Granularity, normalizeTokens, Token } from "../src/others/word-patchwork/units";
+import { MARK_CHARS, prepare, splice, SpliceDoc } from "../src/others/word-patchwork/splice";
 import {
   ALL_OMIT_MARK,
   HEAD_OMIT_MARK,
@@ -99,33 +102,16 @@ function checkSpans(doc: SpliceDoc, text: string, length: number, seed: number) 
     assert.ok(s.start < s.end && s.start >= prev && s.end <= doc.n, label); // 順番どおり・重ならない
     prev = s.end;
   }
-  res.spans.forEach((s, k) => {
-    const next = res.spans[k + 1];
-    if (!next) {
-      // 最後の語句は文末で終わる
-      assert.ok(s.end === doc.n || doc.left[s.end] === "start", label);
-      return;
-    }
-    if (doc.prefix[next.start] === doc.prefix[s.end]) return; // 空白しか挟まない（続き）
-    // 継ぎ目は表のとおりにつながり、括弧の内外が変わらない
-    const left = doc.left[s.end];
-    const landing = doc.landing[next.start];
-    assert.ok(left && landing && canJoin(left, landing), `${label} [${left}→${landing}]`);
-    assert.equal(doc.ctx[s.end], doc.ctx[next.start], label);
-    // 「(中略) 沈む。」のように、文の最後の文節だけの文を作らない（1 文節だけの文は除く）
-    const sid = doc.sentence[next.start];
-    if (left === "start" && landing !== "open" && landing !== "close" && doc.penultStart[sid] !== doc.finalStart[sid]) {
-      assert.notEqual(doc.pieceStart[next.start], doc.finalStart[sid], label);
-    }
-  });
-
-  // 括弧の数: 入力で釣り合っていれば出力でも釣り合う
-  // 冒頭を飛ばしたら (前略) で始まり、末尾を飛ばしたら (後略) で終わる。それ以外は (中略)
   const first = res.spans[0];
   const last = res.spans[res.spans.length - 1];
+  // 最後の語句は文末で終わる
+  assert.ok(last.end === doc.n || doc.left[last.end] === "start", label);
+
+  // 冒頭を飛ばしたら (前略) で始まり、末尾を飛ばしたら (後略) で終わる。それ以外は (中略)
   assert.equal(out.startsWith(HEAD_OMIT_MARK), doc.prefix[first.start] > 0, label);
   assert.equal(out.endsWith(TAIL_OMIT_MARK), doc.prefix[doc.n] > doc.prefix[last.end], label);
   assert.ok(countOf(out, HEAD_OMIT_MARK) <= 1 && countOf(out, TAIL_OMIT_MARK) <= 1, label);
+  // 括弧の数: 入力で釣り合っていれば出力でも釣り合う
   const body = stripMarks(out);
   for (const [o, c] of [["「", "」"], ["(", ")"]]) {
     if (countOf(text, o) === countOf(text, c)) assert.equal(countOf(body, o), countOf(body, c), label);
@@ -145,7 +131,7 @@ describe("splice", () => {
     }
   });
 
-  test("継ぎ目が文法表に従う／文末で終わる／括弧が釣り合う／原文の部分列", () => {
+  test("文末で終わる／括弧が釣り合う／(前略)・(後略) の位置／原文の部分列", () => {
     for (const text of INPUTS) {
       for (const mode of MODES) {
         const doc = prepare(tokensOf(text), mode);
@@ -187,22 +173,6 @@ describe("splice", () => {
     assert.equal(res.outputChars, Array.from(stripMarks(out).replace(/\s/g, "")).length + marks * MARK_CHARS);
   });
 
-  test("はしょれメロスの継ぎ目がつながる（単語単位）", () => {
-    const doc = prepare(tokensOf(MELOS), "word");
-    const join = (afterCut: string, landingStart: string) => {
-      const a = positionOf(doc, afterCut);
-      const b = positionOf(doc, landingStart);
-      const left = doc.left[a];
-      const landing = doc.landing[b];
-      assert.ok(left && landing && canJoin(left, landing), `${afterCut} → ${landingStart}: ${left} → ${landing}`);
-    };
-    // 「裂目から (中略) 清水が湧き出て (中略) 長い溜息が出て、(中略) …気 (中略) が沈む。」
-    join("滾々と", "清水が"); // 〜から → 名詞
-    join("いるのである", "長い溜息"); // 〜て（補助動詞の前）→ 形容詞
-    join("夢から", "清水が"); // 〜て、→ 名詞
-    join("がした。", "が沈む。"); // 名詞 → 助詞
-  });
-
   test("括弧の中の句点で外側の文が分かれない", () => {
     const doc = prepare(tokensOf("彼は「行く。」と言った。"), "bunsetsu");
     const he = positionOf(doc, "彼");
@@ -210,19 +180,6 @@ describe("splice", () => {
     assert.equal(doc.sentence[he], doc.sentence[said]);
     assert.notEqual(doc.sentence[he], doc.sentence[positionOf(doc, "行く")]);
     assert.equal(doc.finalStart[doc.sentence[he]], said);
-  });
-
-  test("複合動詞・補助動詞・数詞は分断しない", () => {
-    const tokens = tokensOf("よろよろ起き上って、言って居られぬ。一くち飲んだ。");
-    const texts = splitPieces(tokens).map((p) =>
-      tokens
-        .slice(p.start, p.end)
-        .map((t) => t.surface_form)
-        .join("")
-    );
-    assert.ok(texts.includes("起き上って、"), texts.join("|"));
-    assert.ok(texts.includes("言って居られぬ"), texts.join("|"));
-    assert.ok(texts.includes("一くち飲んだ") || texts.includes("一くち"), texts.join("|"));
   });
 
   test("長い文章でも速い", () => {

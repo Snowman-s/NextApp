@@ -277,6 +277,16 @@ export default function WordPatchwork() {
   const busy = loadState === "loading" || converting;
   const shownLength = Math.min(dragLength ?? targetLength, totalChars);
   const liveSlider = totalChars <= LIVE_SLIDER_CHARS;
+  /**
+   * スライダーの位置 → 文字数。目盛り 1 つが 1 文字に満たない所では丸めると元の文字数に戻ってしまい
+   * 矢印キーで動かなくなるので、そのときは 1 文字ずらす
+   */
+  const lengthAt = (pos: number) => {
+    const current = sliderFromLength(shownLength, totalChars);
+    const length = lengthFromSlider(pos, totalChars);
+    if (pos === current || length !== shownLength) return length;
+    return Math.min(totalChars, Math.max(0, shownLength + (pos > current ? 1 : -1)));
+  };
 
   return (
     <div>
@@ -317,12 +327,13 @@ export default function WordPatchwork() {
             <Slider
               value={sliderFromLength(shownLength, totalChars)}
               onChange={(_, v) => {
-                const length = lengthFromSlider(v as number, totalChars);
+                const length = lengthAt(v as number);
                 if (liveSlider) setTargetLength(length);
                 else setDragLength(length);
               }}
               onChangeCommitted={(_, v) => {
-                setTargetLength(lengthFromSlider(v as number, totalChars));
+                // ドラッグなら最後に表示した値、キー操作なら（同じイベント内なので）onChange と同じ計算
+                if (!liveSlider) setTargetLength(dragLength ?? lengthAt(v as number));
                 setDragLength(null);
               }}
               min={0}

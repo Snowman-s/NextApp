@@ -140,6 +140,14 @@ function wordState(l: Token, next: Token | undefined): { state: LeftState; bare:
   }
 }
 
+/**
+ * 前に補語がないと意味をなさない用言。ここから拾い始めない
+ * （「メロスは (中略) なった。」「(中略) なく聞いていた」「門へ (中略) しながら」）
+ */
+const NEEDS_COMPLEMENT = new Set([
+  "する", "なる", "ある", "ない", "無い", "いる", "居る", "おる", "できる", "出来る", "いう",
+]);
+
 function landingOf(t: Token): Landing | null {
   switch (classifyPinned(t)) {
     case "open":
@@ -159,7 +167,7 @@ function landingOf(t: Token): Landing | null {
       return "rentai";
     case "動詞":
     case "形容詞":
-      return t.pos_detail_1 === "自立" ? "pred" : null;
+      return t.pos_detail_1 === "自立" && !NEEDS_COMPLEMENT.has(t.basic_form) ? "pred" : null;
     case "副詞":
       return "adv";
     case "接続詞":
@@ -448,8 +456,9 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
         if (doc.intra[e] === null) steps++;
         const st = left[e];
         if (e >= n || st === "start") break;
-        if (st === null || steps < pieces || needPredicate || prefix[e] - prefix[b] < minChars) continue;
-        if (st === "noun" && !nounEnd) continue;
+        if (st === null || needPredicate || prefix[e] - prefix[b] < minChars) continue;
+        // 名詞での切れ目は文節の途中なので、その文節を数に入れる
+        if (st === "noun" ? !nounEnd || steps + 1 < pieces : steps < pieces) continue;
         // 文の最後の文節は、文を閉じる語句にしか入れない
         const f = doc.finalStart[doc.sentence[e - 1]];
         if (e <= f || doc.intra[e] === "aux") break;
@@ -502,7 +511,8 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
     const restText = total - prefix[pos];
     if (restText === 0) break;
     const budget = target - outputChars;
-    if (state === "start" && !first && budget < STOP_MARGIN) break;
+    // 括弧の中では止めない（閉じ括弧まで行く）
+    if (state === "start" && !first && budget < STOP_MARGIN && doc.ctx[pos] < 0) break;
     if (budget >= restText) {
       emit(pos, n);
       break;
@@ -530,6 +540,11 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
     if (quoteEnd >= 0 && q > quoteEnd) {
       // 括弧の中からは括弧の外へ飛べない: 括弧の中の最後の文（なければ閉じ括弧）に着地する
       const last = doc.sentStart[doc.sentence[quoteEnd - 1]];
+      if (state === "start" && last === pos) {
+        // 最後の文がすぐ後ろ: 飛ばさずに閉じ括弧の先まで続ける
+        emit(pos, closeFrom(pos + 1));
+        continue;
+      }
       q = last > pos ? last : quoteEnd;
     }
     if (q > 0 && q === pos && spans.length > 0) q++;
@@ -554,7 +569,9 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
     if (found) {
       emit(found.b, found.e);
     } else if (state === "start") {
-      break;
+      const end = c >= 0 ? doc.closeOf[c] : -1;
+      if (end < 0) break;
+      emit(end, closeFrom(end + 1)); // 括弧の中で行き詰まった: 閉じ括弧から続ける
     } else {
       // つなげる先がない: 今の文を最後まで続ける
       emit(pos, closeFrom(pos));

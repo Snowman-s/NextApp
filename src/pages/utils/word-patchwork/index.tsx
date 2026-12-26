@@ -33,7 +33,7 @@ import {
   PatchworkResult,
 } from "src/others/word-patchwork/tokenizer";
 import type { Granularity } from "src/others/word-patchwork/units";
-import { Segment, segmentsToText } from "src/others/word-patchwork/render";
+import type { Segment } from "src/others/word-patchwork/render";
 
 const SAMPLE_TEXT =
   "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。\n" +
@@ -139,7 +139,7 @@ const ResultView = memo(function ResultView({ result }: { result: PatchworkResul
       {hiddenChars > 0 && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>
           <Typography variant="body2" color="text.secondary">
-            …残り {hiddenChars.toLocaleString()} 文字は省略して表示しています（コピーでは全文を取得できます）。
+            …残り {hiddenChars.toLocaleString()} 文字は省略して表示しています。
           </Typography>
           <Button size="small" onClick={() => setShowAll(true)}>
             全文を表示
@@ -193,14 +193,8 @@ export default function WordPatchwork() {
   /** スライダーを動かしている間の値（長文では離すまで targetLength に反映しない） */
   const [dragLength, setDragLength] = useState<number | null>(null);
   const [seed, setSeed] = useState(newSeed);
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 変換中に入力が書き換えられたかを知るための最新の入力 */
   const latestInput = useRef(input);
-
-  useEffect(() => () => {
-    if (copiedTimer.current) clearTimeout(copiedTimer.current);
-  }, []);
 
   const convert = () => {
     const text = input;
@@ -261,18 +255,6 @@ export default function WordPatchwork() {
     setDocId(null);
     setResult(null);
   }, []);
-
-  const copy = async () => {
-    if (!result) return;
-    try {
-      await navigator.clipboard.writeText(segmentsToText(result.segments));
-      setCopied(true);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 1500);
-    } catch (e) {
-      setError(`コピーできませんでした：${errorMessage(e)}`);
-    }
-  };
 
   const busy = loadState === "loading" || converting;
   const shownLength = Math.min(dragLength ?? targetLength, totalChars);
@@ -370,9 +352,6 @@ export default function WordPatchwork() {
           <Button variant="outlined" onClick={() => setSeed(newSeed())} disabled={!result || busy}>
             もう一回
           </Button>
-          <Button variant="text" onClick={copy} disabled={!result}>
-            {copied ? "コピーしました" : "コピー"}
-          </Button>
         </Stack>
         {loadState !== "ready" && (
           <Typography variant="caption" color="text.secondary" component="p">
@@ -387,13 +366,10 @@ export default function WordPatchwork() {
         )}
 
         {result && (
-          <>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-              {result.originalChars.toLocaleString()} 文字 → {result.outputChars.toLocaleString()} 文字
-              （空白を除き、(中略) なども数えます）{updating && " 更新中…"}
-            </Typography>
+          // 変換し直している間は薄く表示する
+          <Box sx={{ mt: 2, opacity: updating ? 0.5 : 1, transition: "opacity 0.2s" }}>
             <ResultView result={result} />
-          </>
+          </Box>
         )}
 
         <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 4 }}>

@@ -35,6 +35,31 @@ let ready: Promise<void> | null = null;
 let nextId = 0;
 const pending = new Map<number, { resolve: (msg: WorkerResponse) => void; reject: (e: Error) => void }>();
 
+export type LoadState = "idle" | "loading" | "ready" | "error";
+
+/**
+ * 辞書の読み込み状態。Worker はモジュールに 1 つだけなので、状態もここで持つ
+ * （ページを離れて戻っても、読み込み済みなら "ready" のまま）。useSyncExternalStore で購読する。
+ */
+let loadState: LoadState = "idle";
+const listeners = new Set<() => void>();
+
+function setLoadState(state: LoadState) {
+  loadState = state;
+  listeners.forEach((listener) => listener());
+}
+
+export const loadStateStore = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  },
+  getSnapshot: (): LoadState => loadState,
+  getServerSnapshot: (): LoadState => "idle",
+};
+
 function reset(error: Error) {
   worker?.terminate();
   worker = null;
@@ -46,6 +71,7 @@ function reset(error: Error) {
 /** 辞書を読み込む（一度だけ）。失敗したら次の呼び出しでやり直す */
 export function loadTokenizer(): Promise<void> {
   if (!ready) {
+    setLoadState("loading");
     ready = new Promise<void>((resolve, reject) => {
       const w = new Worker(new URL("./tokenizer.worker.ts", import.meta.url));
       worker = w;
@@ -54,12 +80,14 @@ export function loadTokenizer(): Promise<void> {
         const error = new Error(message);
         reject(error);
         reset(error);
+        setLoadState("error");
       };
       const timer = setTimeout(() => fail("辞書の読み込みがタイムアウトしました"), LOAD_TIMEOUT_MS);
       w.onmessage = (e: MessageEvent<WorkerResponse>) => {
         const msg = e.data;
         if (msg.type === "ready") {
           clearTimeout(timer);
+          setLoadState("ready");
           resolve();
         } else if (msg.type === "error") {
           fail(msg.message);

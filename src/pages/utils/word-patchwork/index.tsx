@@ -1,5 +1,15 @@
 import Head from "next/head";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from "react";
 import {
   Alert,
   Box,
@@ -17,6 +27,7 @@ import {
 import CustomBar from "src/components/CustomBar";
 import {
   analyze,
+  loadStateStore,
   loadTokenizer,
   patchwork,
   PatchworkResult,
@@ -31,8 +42,6 @@ const SAMPLE_TEXT =
   "もう二三人はありそうなものである。それが、この男のほかには誰もいない。";
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "";
-
-type LoadState = "idle" | "loading" | "ready" | "error";
 
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
@@ -125,8 +134,12 @@ const InputField = memo(function InputField({
 });
 
 export default function WordPatchwork() {
-  const [loadState, setLoadState] = useState<LoadState>("idle");
-  const [converting, setConverting] = useState(false);
+  const loadState = useSyncExternalStore(
+    loadStateStore.subscribe,
+    loadStateStore.getSnapshot,
+    loadStateStore.getServerSnapshot
+  );
+  const [converting, startConverting] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [input, setInput] = useState(SAMPLE_TEXT);
   /** Worker 内に保持している解析済みの文章の番号。入力を変えたら捨てる */
@@ -145,34 +158,32 @@ export default function WordPatchwork() {
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
   }, []);
 
-  const convert = async () => {
+  const convert = () => {
     const text = input;
     setError(null);
-    if (loadState !== "ready") {
-      setLoadState("loading");
+    // 非同期のトランジション: 終わるまで converting が true になる
+    startConverting(async () => {
       try {
         await loadTokenizer();
-        setLoadState("ready");
       } catch (e) {
         console.error(e);
-        setLoadState("error");
         setError(`辞書の読み込みに失敗しました：${errorMessage(e)}`);
         return;
       }
-    }
-    setConverting(true);
-    try {
-      const id = await analyze(text);
-      // 解析中に入力が書き換えられたら、古い文章の結果は捨てる
-      if (latestInput.current !== text) return;
-      setDocId(id);
-      setSeed(newSeed());
-    } catch (e) {
-      console.error(e);
-      setError(`形態素解析に失敗しました：${errorMessage(e)}`);
-    } finally {
-      setConverting(false);
-    }
+      try {
+        const id = await analyze(text);
+        // 解析中に入力が書き換えられたら、古い文章の結果は捨てる
+        if (latestInput.current !== text) return;
+        // await のあとの更新もトランジションに含めるため、もう一度包む（React 19.1 の仕様）
+        startConverting(() => {
+          setDocId(id);
+          setSeed(newSeed());
+        });
+      } catch (e) {
+        console.error(e);
+        setError(`形態素解析に失敗しました：${errorMessage(e)}`);
+      }
+    });
   };
 
   // 設定が変わるたびに Worker で省略し直す。応答は最新の要求のものだけ使う

@@ -78,8 +78,9 @@ const ResultView = memo(function ResultView({ result }: { result: PatchworkResul
         fragment.append(s.text);
       } else {
         const mark = document.createElement("span");
-        mark.style.color = "#d32f2f";
-        mark.style.fontWeight = "bold";
+        // 本文より控えめに: 灰色・少し小さめ
+        mark.style.color = "#9e9e9e";
+        mark.style.fontSize = "0.85em";
         mark.textContent = s.mark;
         fragment.append(s.before, mark, s.after);
       }

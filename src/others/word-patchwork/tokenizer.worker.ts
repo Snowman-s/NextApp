@@ -4,8 +4,9 @@
 import kuromoji, { IpadicFeatures, Tokenizer } from "kuromoji";
 import BrowserDictionaryLoader from "kuromoji/src/loader/BrowserDictionaryLoader";
 import kuromojiPackage from "kuromoji/package.json";
-import { buildUnits, Granularity, Token, Unit } from "./units";
-import { omit } from "./omit";
+import { Granularity, normalizeTokens, Token } from "./units";
+import { prepare, splice, SpliceDoc } from "./splice";
+import { renderSplice } from "./render";
 import type { WorkerRequest, WorkerResponse } from "./tokenizer";
 
 const CACHE_PREFIX = "kuromoji-dict-";
@@ -91,25 +92,37 @@ const pick = (t: IpadicFeatures): Token => ({
 });
 
 /** 最後に解析した文章（トークンはメインスレッドに送らず、ここに置いておく） */
-let doc: { id: number; tokens: Token[]; units: Map<Granularity, Unit[]> } | null = null;
+let doc: { id: number; tokens: Token[]; totalChars: number; prepared: Map<Granularity, SpliceDoc> } | null = null;
 let nextDocId = 0;
 
 function handle(msg: WorkerRequest, t: Tokenizer<IpadicFeatures>): WorkerResponse | null {
   if (msg.type === "analyze") {
-    doc = { id: nextDocId++, tokens: t.tokenize(msg.text).map(pick), units: new Map() };
-    return { type: "analyzed", id: msg.id, docId: doc.id };
+    const tokens = normalizeTokens(t.tokenize(msg.text).map(pick));
+    const prepared = new Map<Granularity, SpliceDoc>();
+    const bunsetsu = prepare(tokens, "bunsetsu");
+    prepared.set("bunsetsu", bunsetsu);
+    doc = { id: nextDocId++, tokens, totalChars: bunsetsu.totalChars, prepared };
+    return { type: "analyzed", id: msg.id, docId: doc.id, totalChars: doc.totalChars };
   }
   if (msg.type === "patchwork") {
     if (!doc || doc.id !== msg.docId) {
       return { type: "failed", id: msg.id, message: "文章が古くなっています。もう一度変換してください" };
     }
-    let units = doc.units.get(msg.granularity);
-    if (!units) {
-      units = buildUnits(doc.tokens, msg.granularity);
-      doc.units.set(msg.granularity, units);
+    let prepared = doc.prepared.get(msg.granularity);
+    if (!prepared) {
+      prepared = prepare(doc.tokens, msg.granularity);
+      doc.prepared.set(msg.granularity, prepared);
     }
-    const { segments, originalChars, keptChars } = omit(units, msg.ratio, msg.seed);
-    return { type: "patchworked", id: msg.id, result: { segments, originalChars, keptChars } };
+    const result = splice(prepared, msg.targetLength, msg.seed);
+    return {
+      type: "patchworked",
+      id: msg.id,
+      result: {
+        segments: renderSplice(doc.tokens, result),
+        originalChars: doc.totalChars,
+        outputChars: result.outputChars,
+      },
+    };
   }
   return null;
 }

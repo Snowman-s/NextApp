@@ -33,7 +33,7 @@ import {
   PatchworkResult,
 } from "src/others/word-patchwork/tokenizer";
 import type { Granularity } from "src/others/word-patchwork/units";
-import { Segment, segmentsToText } from "src/others/word-patchwork/omit";
+import { Segment, segmentsToText } from "src/others/word-patchwork/render";
 
 const SAMPLE_TEXT =
   "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。\n" +
@@ -46,6 +46,46 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "";
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** 空白を除く文字数（サロゲートペアは 1 文字）。Worker 側の数え方と同じ */
+function countChars(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xdc00 && c <= 0xdfff) continue;
+    if (!/\s/.test(text[i])) n++;
+  }
+  return n;
+}
+
+/**
+ * 文字数スライダー（0〜SLIDER_MAX）。左端は (全略)、右端は原文。
+ * あいだは対数目盛り: 短い出力ほど細かく選べる
+ */
+const SLIDER_MAX = 1000;
+const MIN_LENGTH = 20;
+
+function lengthFromSlider(pos: number, total: number): number {
+  if (pos <= 0) return 0;
+  if (pos >= SLIDER_MAX || total <= 0) return total;
+  if (total <= MIN_LENGTH) return Math.max(1, Math.round((total * pos) / SLIDER_MAX));
+  return Math.round(MIN_LENGTH * Math.pow(total / MIN_LENGTH, (pos - 1) / (SLIDER_MAX - 1)));
+}
+
+function sliderFromLength(length: number, total: number): number {
+  if (length <= 0) return 0;
+  if (length >= total) return SLIDER_MAX;
+  if (total <= MIN_LENGTH) return Math.round((length / total) * SLIDER_MAX);
+  if (length <= MIN_LENGTH) return 1;
+  const p = 1 + ((SLIDER_MAX - 1) * Math.log(length / MIN_LENGTH)) / Math.log(total / MIN_LENGTH);
+  return Math.min(SLIDER_MAX - 1, Math.max(1, Math.round(p)));
+}
+
+/** これより長い入力では、スライダーを離したときだけ変換し直す（動かしている間は変換しない） */
+const LIVE_SLIDER_CHARS = 50000;
+
+const lengthLabel = (length: number, total: number) =>
+  length <= 0 ? "全略" : length >= total ? "原文" : `${length.toLocaleString()} 文字`;
 
 /** これより長い結果は、最初はこの文字数だけ表示する（数十万字を DOM に置くと描画で画面が止まるため） */
 const PREVIEW_CHARS = 30000;
@@ -148,7 +188,10 @@ export default function WordPatchwork() {
   const [result, setResult] = useState<PatchworkResult | null>(null);
   const [updating, setUpdating] = useState(false);
   const [granularity, setGranularity] = useState<Granularity>("bunsetsu");
-  const [ratio, setRatio] = useState(60);
+  /** 出力の文字数の目安。原文より長ければ原文そのまま */
+  const [targetLength, setTargetLength] = useState(80);
+  /** スライダーを動かしている間の値（長文では離すまで targetLength に反映しない） */
+  const [dragLength, setDragLength] = useState<number | null>(null);
   const [seed, setSeed] = useState(newSeed);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -172,7 +215,7 @@ export default function WordPatchwork() {
         return;
       }
       try {
-        const id = await analyze(text);
+        const { docId: id } = await analyze(text);
         // 解析中に入力が書き換えられたら、古い文章の結果は捨てる
         if (latestInput.current !== text) return;
         // await のあとの更新もトランジションに含めるため、もう一度包む（React 19.1 の仕様）
@@ -187,7 +230,10 @@ export default function WordPatchwork() {
     });
   };
 
-  // 設定が変わるたびに Worker で省略し直す。応答は最新の要求のものだけ使う
+  const totalChars = useMemo(() => countChars(input), [input]);
+  const effectiveLength = Math.min(targetLength, totalChars);
+
+  // 設定が変わるたびに Worker で継ぎはぎし直す。応答は最新の要求のものだけ使う
   const latestRequest = useRef(0);
   useEffect(() => {
     if (docId === null) {
@@ -196,7 +242,7 @@ export default function WordPatchwork() {
     }
     const requestId = ++latestRequest.current;
     setUpdating(true);
-    patchwork(docId, { granularity, ratio: ratio / 100, seed })
+    patchwork(docId, { granularity, targetLength: effectiveLength, seed })
       .then((r) => {
         if (requestId === latestRequest.current) setResult(r);
       })
@@ -206,7 +252,7 @@ export default function WordPatchwork() {
       .finally(() => {
         if (requestId === latestRequest.current) setUpdating(false);
       });
-  }, [docId, granularity, ratio, seed]);
+  }, [docId, granularity, effectiveLength, seed]);
 
   const onInputChange = useCallback((value: string) => {
     setInput(value);
@@ -219,7 +265,7 @@ export default function WordPatchwork() {
   const copy = async () => {
     if (!result) return;
     try {
-      await navigator.clipboard.writeText(segmentsToText(result));
+      await navigator.clipboard.writeText(segmentsToText(result.segments));
       setCopied(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 1500);
@@ -229,6 +275,8 @@ export default function WordPatchwork() {
   };
 
   const busy = loadState === "loading" || converting;
+  const shownLength = Math.min(dragLength ?? targetLength, totalChars);
+  const liveSlider = totalChars <= LIVE_SLIDER_CHARS;
 
   return (
     <div>
@@ -236,7 +284,7 @@ export default function WordPatchwork() {
         <title>単語パッチワーク</title>
         <meta
           name="description"
-          content="文章を貼り付けると、文節単位で (中略) を挟んだ短縮版を作ります"
+          content="文章を貼り付けると、あちこちから拾った語句を (中略) でつないだ短縮版を作ります"
         />
         <link rel="icon" href={ASSET_PREFIX + "/favicon.ico"} />
       </Head>
@@ -246,8 +294,8 @@ export default function WordPatchwork() {
           単語パッチワーク
         </Typography>
         <Typography variant="body2" color="text.secondary" gutterBottom>
-          小説などの文章を貼り付けると、形態素解析で文節ごとに切り刻み、(中略)
-          を挟んだ短縮版を作ります。各文は「丸ごと消える」か「文末の述語が残る」かのどちらかです。
+          小説などの文章を貼り付けると、形態素解析で文節ごとに切り刻み、あちこちから拾った語句を
+          (中略) でつないだ短縮版を作ります。語句は文法的につながる所でだけ継ぎ、文は原文の文末で終わります。
           処理はすべてブラウザ内で行います。
         </Typography>
 
@@ -263,19 +311,29 @@ export default function WordPatchwork() {
           sx={{ my: 2 }}
         >
           <Box sx={{ flex: 1, px: 1 }}>
-            <Typography variant="body2">省略率（文字数の目安）：{ratio}%</Typography>
+            <Typography variant="body2">
+              残す文字数の目安：{lengthLabel(shownLength, totalChars)}
+            </Typography>
             <Slider
-              value={ratio}
-              onChange={(_, v) => setRatio(v as number)}
-              step={5}
+              value={sliderFromLength(shownLength, totalChars)}
+              onChange={(_, v) => {
+                const length = lengthFromSlider(v as number, totalChars);
+                if (liveSlider) setTargetLength(length);
+                else setDragLength(length);
+              }}
+              onChangeCommitted={(_, v) => {
+                setTargetLength(lengthFromSlider(v as number, totalChars));
+                setDragLength(null);
+              }}
               min={0}
-              max={100}
+              max={SLIDER_MAX}
+              disabled={totalChars === 0}
               marks={[
-                { value: 0, label: "原文" },
-                { value: 100, label: "全略" },
+                { value: 0, label: "全略" },
+                { value: SLIDER_MAX, label: "原文" },
               ]}
               valueLabelDisplay="auto"
-              valueLabelFormat={(v) => `${v}%`}
+              valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
             />
           </Box>
           <ToggleButtonGroup
@@ -320,11 +378,8 @@ export default function WordPatchwork() {
         {result && (
           <>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-              {result.originalChars} 文字 → {result.keptChars} 文字（
-              {result.originalChars > 0
-                ? Math.round((result.keptChars / result.originalChars) * 100)
-                : 0}
-              % 残存）{updating && " 更新中…"}
+              {result.originalChars.toLocaleString()} 文字 → {result.outputChars.toLocaleString()} 文字
+              （空白を除き、(中略) も数えます）{updating && " 更新中…"}
             </Typography>
             <ResultView result={result} />
           </>

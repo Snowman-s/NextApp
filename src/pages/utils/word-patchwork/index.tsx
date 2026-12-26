@@ -25,10 +25,10 @@ import type { Granularity } from "src/others/word-patchwork/units";
 import { segmentsToText } from "src/others/word-patchwork/omit";
 
 const SAMPLE_TEXT =
-  "メロスは激怒した。必ず、かの邪智暴虐の王を除かなければならぬと決意した。" +
-  "メロスには政治がわからぬ。メロスは、村の牧人である。笛を吹き、羊と遊んで暮して来た。" +
-  "けれども邪悪に対しては、人一倍に敏感であった。" +
-  "きょう未明メロスは村を出発し、野を越え山越え、十里はなれた此のシラクスの市にやって来た。";
+  "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。\n" +
+  "広い門の下には、この男のほかに誰もいない。ただ、所々丹塗の剥げた、大きな円柱に、蟋蟀が一匹とまっている。" +
+  "羅生門が、朱雀大路にある以上は、この男のほかにも、雨やみをする市女笠や揉烏帽子が、" +
+  "もう二三人はありそうなものである。それが、この男のほかには誰もいない。";
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "";
 
@@ -229,7 +229,7 @@ export default function WordPatchwork() {
 
         <InputField value={input} onChange={onInputChange} />
         <Typography variant="caption" color="text.secondary" component="p">
-          初期値：太宰治『走れメロス』冒頭（パブリックドメイン）
+          初期値：芥川龍之介『羅生門』冒頭（青空文庫より。パブリックドメイン）
         </Typography>
 
         <Stack

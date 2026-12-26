@@ -1,5 +1,5 @@
 import Head from "next/head";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -22,7 +22,7 @@ import {
   PatchworkResult,
 } from "src/others/word-patchwork/tokenizer";
 import type { Granularity } from "src/others/word-patchwork/units";
-import { segmentsToText } from "src/others/word-patchwork/omit";
+import { Segment, segmentsToText } from "src/others/word-patchwork/omit";
 
 const SAMPLE_TEXT =
   "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。\n" +
@@ -38,41 +38,53 @@ const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-const escapeHtml = (s: string) =>
-  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-
 /** これより長い結果は、最初はこの文字数だけ表示する（数十万字を DOM に置くと描画で画面が止まるため） */
 const PREVIEW_CHARS = 30000;
 
 /**
- * 変換結果。(中略) が数万個になっても軽いよう、React の要素ではなく
- * エスケープ済みの HTML 文字列として一度に描く（中身はすべて escapeHtml を通す）。
+ * 変換結果。(中略) が数万個になっても軽いよう、React の要素にせず DOM を直接組み立てる。
+ * 文字列はテキストノードとして入れるので、HTML として解釈されることはない（エスケープ不要）。
  */
 const ResultView = memo(function ResultView({ result }: { result: PatchworkResult }) {
   const [showAll, setShowAll] = useState(false);
-  const { html, hiddenChars } = useMemo(() => {
-    const parts: string[] = [];
+  const container = useRef<HTMLDivElement>(null);
+
+  const { visible, hiddenChars } = useMemo(() => {
+    const visible: Segment[] = [];
     let shown = 0;
     let total = 0;
     for (const s of result.segments) {
       total += s.text.length;
       if (!showAll && shown >= PREVIEW_CHARS) continue;
       shown += s.text.length;
-      parts.push(
-        s.type === "kept"
-          ? escapeHtml(s.text)
-          : `${escapeHtml(s.before)}<span style="color:#d32f2f;font-weight:bold">${escapeHtml(s.mark)}</span>${escapeHtml(s.after)}`
-      );
+      visible.push(s);
     }
-    return { html: parts.join(""), hiddenChars: total - shown };
+    return { visible, hiddenChars: total - shown };
   }, [result, showAll]);
+
+  useLayoutEffect(() => {
+    const fragment = document.createDocumentFragment();
+    for (const s of visible) {
+      if (s.type === "kept") {
+        fragment.append(s.text);
+      } else {
+        const mark = document.createElement("span");
+        mark.style.color = "#d32f2f";
+        mark.style.fontWeight = "bold";
+        mark.textContent = s.mark;
+        fragment.append(s.before, mark, s.after);
+      }
+    }
+    container.current?.replaceChildren(fragment);
+  }, [visible]);
+
   return (
     <>
       <Paper
+        ref={container}
         variant="outlined"
         // 長文でも、周りの表示が変わるたびに中身まで再レイアウトしないようにする
         sx={{ p: 2, mt: 1, whiteSpace: "pre-wrap", lineHeight: 1.9, fontSize: "1.05rem", contain: "content" }}
-        dangerouslySetInnerHTML={{ __html: html }}
       />
       {hiddenChars > 0 && (
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mt: 1 }}>

@@ -1,0 +1,109 @@
+/**
+ * 単語パッチワークの Web Worker を呼び出すクライアント側。
+ * 形態素解析・文節化・省略はすべて Worker 内で行い、メインスレッド（画面）を止めない。
+ * 辞書（約 17MB）は loadTokenizer() を呼んだときに初めて読み込む。
+ * 辞書は public/kuromoji/dict/ に置かれる（scripts/copy-kuromoji-dict.js）。
+ */
+import type { Granularity } from "./units";
+import type { Segment } from "./omit";
+
+export type PatchworkResult = {
+  segments: Segment[];
+  originalChars: number;
+  keptChars: number;
+};
+
+export type PatchworkParams = { granularity: Granularity; ratio: number; seed: number };
+
+export type WorkerRequest =
+  | { type: "init"; dicPath: string }
+  | { type: "analyze"; id: number; text: string }
+  | ({ type: "patchwork"; id: number; docId: number } & PatchworkParams);
+
+export type WorkerResponse =
+  | { type: "ready" }
+  | { type: "error"; message: string }
+  | { type: "analyzed"; id: number; docId: number }
+  | { type: "patchworked"; id: number; result: PatchworkResult }
+  | { type: "failed"; id: number; message: string };
+
+/** 応答がないまま待ち続けないための上限（遅い回線でも 17MB を落とせる程度） */
+const LOAD_TIMEOUT_MS = 3 * 60 * 1000;
+
+let worker: Worker | null = null;
+let ready: Promise<void> | null = null;
+let nextId = 0;
+const pending = new Map<number, { resolve: (msg: WorkerResponse) => void; reject: (e: Error) => void }>();
+
+function reset(error: Error) {
+  worker?.terminate();
+  worker = null;
+  ready = null;
+  pending.forEach((p) => p.reject(error));
+  pending.clear();
+}
+
+/** 辞書を読み込む（一度だけ）。失敗したら次の呼び出しでやり直す */
+export function loadTokenizer(): Promise<void> {
+  if (!ready) {
+    ready = new Promise<void>((resolve, reject) => {
+      const w = new Worker(new URL("./tokenizer.worker.ts", import.meta.url));
+      worker = w;
+      const fail = (message: string) => {
+        clearTimeout(timer);
+        const error = new Error(message);
+        reject(error);
+        reset(error);
+      };
+      const timer = setTimeout(() => fail("辞書の読み込みがタイムアウトしました"), LOAD_TIMEOUT_MS);
+      w.onmessage = (e: MessageEvent<WorkerResponse>) => {
+        const msg = e.data;
+        if (msg.type === "ready") {
+          clearTimeout(timer);
+          resolve();
+        } else if (msg.type === "error") {
+          fail(msg.message);
+        } else {
+          const p = pending.get(msg.id);
+          if (!p) return;
+          pending.delete(msg.id);
+          if (msg.type === "failed") p.reject(new Error(msg.message));
+          else p.resolve(msg);
+        }
+      };
+      w.onerror = (e) => fail(e.message || "Worker でエラーが発生しました");
+      w.postMessage({
+        type: "init",
+        dicPath: (process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "") + "/kuromoji/dict/",
+      } satisfies WorkerRequest);
+    });
+  }
+  return ready;
+}
+
+type Request = { type: "analyze"; text: string } | ({ type: "patchwork"; docId: number } & PatchworkParams);
+
+async function request(req: Request): Promise<WorkerResponse> {
+  await loadTokenizer();
+  const w = worker;
+  if (!w) throw new Error("辞書が読み込まれていません");
+  const id = nextId++;
+  return new Promise<WorkerResponse>((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    w.postMessage({ ...req, id } as WorkerRequest);
+  });
+}
+
+/** 文章を形態素解析して Worker 内に保持する。返り値の docId で patchwork() を呼ぶ */
+export async function analyze(text: string): Promise<number> {
+  const res = await request({ type: "analyze", text });
+  if (res.type !== "analyzed") throw new Error("想定外の応答です");
+  return res.docId;
+}
+
+/** analyze() 済みの文章を省略する */
+export async function patchwork(docId: number, params: PatchworkParams): Promise<PatchworkResult> {
+  const res = await request({ type: "patchwork", docId, ...params });
+  if (res.type !== "patchworked") throw new Error("想定外の応答です");
+  return res.result;
+}

@@ -7,6 +7,7 @@
 
 # testing
 /coverage
+/.test-build/
 
 # next.js
 /.next/
@@ -14,6 +15,9 @@
 
 # production
 /build
+
+# kuromoji dictionary (copied from node_modules by scripts/copy-kuromoji-dict.js)
+/public/kuromoji/
 
 # misc
 .DS_Store

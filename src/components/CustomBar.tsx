@@ -54,6 +54,9 @@ const pageNaviData:
       }, {
         name: "ただの電卓",
         link: "/utils/calculator"
+      }, {
+        name: "単語パッチワーク",
+        link: "/utils/word-patchwork"
       }]
     },
     {

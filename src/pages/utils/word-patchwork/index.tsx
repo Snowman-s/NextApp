@@ -34,11 +34,58 @@ import {
 } from "src/others/word-patchwork/patchwork-client";
 import type { Segment } from "src/others/word-patchwork/render";
 
-const SAMPLE_TEXT =
-  "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。\n" +
-  "広い門の下には、この男のほかに誰もいない。ただ、所々丹塗の剥げた、大きな円柱に、蟋蟀が一匹とまっている。" +
-  "羅生門が、朱雀大路にある以上は、この男のほかにも、雨やみをする市女笠や揉烏帽子が、" +
-  "もう二三人はありそうなものである。それが、この男のほかには誰もいない。";
+/** 入力欄の初期値。画面を開くたびにこの中から 1 つ選ぶ */
+const SAMPLE_TEXTS = [
+  // 日記
+  "今日は朝から雨が降っていた。駅まで歩くあいだに、傘の骨が一本折れてしまった。" +
+    "会社に着くと、隣の席の人も同じように濡れていて、二人で笑った。" +
+    "午前中は会議が続き、資料の数字が一つ違っていたせいで、最後にもう一度集まることになった。" +
+    "昼休みには近くの定食屋で焼き魚を食べた。店のおばさんが、雨の日はお客さんが少ないからと言って、" +
+    "小鉢を一つおまけしてくれた。\n" +
+    "午後は窓の外ばかり見ていた気がする。雨はだんだん弱くなり、四時ごろにはほとんどやんでいた。" +
+    "帰るころには、空がうっすらと赤く染まっていた。駅前の花屋には、もう春の花が並んでいた。" +
+    "新しい傘を買おうと思ったが、店の前まで来て、結局やめた。折れた傘は、まだ玄関に立てかけてある。" +
+    "明日は晴れるらしいので、週末にでもゆっくり選ぶことにしよう。",
+  // 料理の手順
+  "まず、鍋にたっぷりの水を入れて火にかけます。湯が沸くまでのあいだに、野菜の下ごしらえをしておきましょう。" +
+    "玉ねぎは薄く切り、にんじんは皮をむいて小さめに刻みます。キャベツは手でちぎっておくと、味がよくしみます。" +
+    "鶏肉は一口大に切り、塩を少しふって十分ほど置いておきます。\n" +
+    "フライパンに油をひいて中火で温め、玉ねぎがしんなりするまで炒めます。" +
+    "そこへ鶏肉を加え、表面の色が変わったら、にんじんとキャベツも入れてさらに炒めます。" +
+    "全体に火が通ったら、しょうゆとみりんを回し入れ、こしょうで味をととのえます。\n" +
+    "湯が沸いたら麺を入れ、袋に書かれた時間どおりにゆでます。ゆで上がった麺はざるにあげて、よく水気を切ります。" +
+    "最後に、麺をフライパンに移して具と合わせ、全体をよく混ぜれば完成です。お好みで、ごまや青のりをかけてお召し上がりください。",
+  // 町の案内
+  "駅の東口を出ると、正面に小さな商店街があります。古い本屋や八百屋、昔ながらの喫茶店が並び、" +
+    "週末には朝市も開かれます。朝市では、近くの農家で採れた野菜や、手作りのパンが売られています。\n" +
+    "商店街を抜けて坂を上ると、町を見下ろす公園に着きます。公園の広場からは、天気のよい日には遠くの山まで見渡せます。" +
+    "春には桜が咲き、夏の夜には川沿いで花火が上がります。秋になると、並木のいちょうが黄色く色づきます。\n" +
+    "図書館は公園の隣にあり、どなたでも自由に利用できます。二階の窓ぎわには机が並んでいて、" +
+    "勉強をする学生の姿をよく見かけます。図書館の裏手には、町の歴史を伝える小さな資料館もあります。\n" +
+    "駅の西口からは、海岸へ向かうバスが出ています。終点の浜辺には、夏のあいだだけ開く海の家があり、" +
+    "多くの家族連れでにぎわいます。",
+  // 製品の説明書
+  "このたびは本製品をお買い上げいただき、まことにありがとうございます。" +
+    "お使いになる前に、この説明書をよくお読みのうえ、正しくお使いください。\n" +
+    "電源ボタンを三秒ほど押し続けると、画面が明るくなります。初めて使うときは、言語と時刻を設定してください。" +
+    "設定は、画面の右上にある歯車の印から、いつでも変えることができます。\n" +
+    "充電するときは、付属のケーブルを本体の差し込み口につないでください。" +
+    "充電中はランプが赤く光り、充電が終わると緑に変わります。\n" +
+    "水にぬれた場合は、すぐに電源を切り、乾いた布でふいてください。" +
+    "直射日光の当たる場所や、暖房器具の近くには置かないでください。\n" +
+    "故障かなと思ったときは、まず充電が足りているかを確かめてください。" +
+    "それでも直らないときは、お買い上げの販売店か、裏表紙に記載の窓口までご連絡ください。",
+  // 天気予報
+  "明日は、北から冷たい空気が流れ込むため、各地で気温が大きく下がる見込みです。" +
+    "朝のうちは晴れますが、昼過ぎからは雲が広がり、夕方には雨が降り出すところもあるでしょう。" +
+    "山沿いでは雪になるおそれがあります。お出かけの際は、傘と暖かい上着をお持ちください。\n" +
+    "海の上では風が強まり、波が高くなります。船に乗る予定のある方は、最新の情報に注意してください。" +
+    "また、空気が乾いているため、火の取り扱いにも気をつけましょう。\n" +
+    "あさっては、朝の冷え込みが厳しくなります。道路が凍りやすくなりますので、" +
+    "車を運転される方は、時間に余裕を持ってお出かけください。\n" +
+    "週末にかけては、高気圧に覆われて、再び穏やかな天気が続く見通しです。" +
+    "日中は日差しが届き、洗濯物もよく乾くでしょう。ただし、朝と晩の気温の差が大きいので、体調には気をつけてお過ごしください。",
+];
 
 const ASSET_PREFIX = process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "";
 
@@ -181,7 +228,7 @@ export default function WordPatchwork() {
   );
   const [converting, startConverting] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [input, setInput] = useState(SAMPLE_TEXT);
+  const [input, setInput] = useState(SAMPLE_TEXTS[0]);
   /** Worker 内に保持している解析済みの文章の番号。入力を変えたら捨てる */
   const [docId, setDocId] = useState<number | null>(null);
   const [result, setResult] = useState<PatchworkResult | null>(null);
@@ -256,6 +303,11 @@ export default function WordPatchwork() {
     setResult(null);
   }, []);
 
+  // 事前に生成した HTML と食い違わないよう、ランダムに選ぶのは画面が出てから
+  useEffect(() => {
+    onInputChange(SAMPLE_TEXTS[Math.floor(Math.random() * SAMPLE_TEXTS.length)]);
+  }, [onInputChange]);
+
   const busy = loadState === "loading" || converting;
   const shownLength = Math.min(dragLength ?? targetLength, totalChars);
   const liveSlider = totalChars <= LIVE_SLIDER_CHARS;
@@ -276,7 +328,7 @@ export default function WordPatchwork() {
         <title>単語パッチワーク</title>
         <meta
           name="description"
-          content="文章を貼り付けると、あちこちから拾った語句を (中略) でつないだ短縮版を作ります"
+          content="文章を適当につぎはぎして新しい文章を作ります"
         />
         <link rel="icon" href={ASSET_PREFIX + "/favicon.ico"} />
       </Head>
@@ -286,42 +338,47 @@ export default function WordPatchwork() {
           単語パッチワーク
         </Typography>
         <Typography variant="body2" color="text.secondary" gutterBottom>
-          小説などの文章を貼り付けると、形態素解析で文節ごとに切り刻み、あちこちから拾った語句を
-          (中略) でつないだ短縮版を作ります。語句は文法的につながる所でだけ継ぎ、文は原文の文末で終わります。
-          処理はすべてブラウザ内で行います。
+          文章を適当につぎはぎして新しい文章を作ります。処理はすべてブラウザ内で行います。
+          <br />
+          インスパイア元：
+          <Link href="https://x.com/2r96/status/1123888300710928384" target="_blank" rel="noopener noreferrer">
+            @2r96 さんのポスト
+          </Link>
         </Typography>
 
         <InputField value={input} onChange={onInputChange} />
-        <Typography variant="caption" color="text.secondary" component="p">
-          初期値：芥川龍之介『羅生門』冒頭（青空文庫より。パブリックドメイン）
-        </Typography>
 
-        <Box sx={{ my: 2, px: 1 }}>
-          <Typography variant="body2">
-            残す文字数の目安：{lengthLabel(shownLength, totalChars)}
+        <Box sx={{ my: 2 }}>
+          <Typography variant="body2" id="length-slider-label">
+            残す文字数の目安：<b>{lengthLabel(shownLength, totalChars)}</b>
           </Typography>
-          <Slider
-            value={sliderFromLength(shownLength, totalChars)}
-            onChange={(_, v) => {
-              const length = lengthAt(v as number);
-              if (liveSlider) setTargetLength(length);
-              else setDragLength(length);
-            }}
-            onChangeCommitted={(_, v) => {
-              // ドラッグなら最後に表示した値、キー操作なら（同じイベント内なので）onChange と同じ計算
-              if (!liveSlider) setTargetLength(dragLength ?? lengthAt(v as number));
-              setDragLength(null);
-            }}
-            min={0}
-            max={SLIDER_MAX}
-            disabled={totalChars === 0}
-            marks={[
-              { value: 0, label: "全略" },
-              { value: SLIDER_MAX, label: "原文" },
-            ]}
-            valueLabelDisplay="auto"
-            valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
-          />
+          <Stack direction="row" spacing={2} alignItems="center">
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+              全略
+            </Typography>
+            <Slider
+              aria-labelledby="length-slider-label"
+              value={sliderFromLength(shownLength, totalChars)}
+              onChange={(_, v) => {
+                const length = lengthAt(v as number);
+                if (liveSlider) setTargetLength(length);
+                else setDragLength(length);
+              }}
+              onChangeCommitted={(_, v) => {
+                // ドラッグなら最後に表示した値、キー操作なら（同じイベント内なので）onChange と同じ計算
+                if (!liveSlider) setTargetLength(dragLength ?? lengthAt(v as number));
+                setDragLength(null);
+              }}
+              min={0}
+              max={SLIDER_MAX}
+              disabled={totalChars === 0}
+              valueLabelDisplay="auto"
+              valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
+            />
+            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
+              原文
+            </Typography>
+          </Stack>
           <FormControlLabel
             control={<Switch checked={natural} onChange={(_, v) => setNatural(v)} />}
             label="自然な文 (試験的機能)"

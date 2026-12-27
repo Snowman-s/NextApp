@@ -4,7 +4,6 @@
  * 辞書（約 17MB）は loadDictionary() を呼んだときに初めて読み込む。
  * 辞書は public/kuromoji/dict/ に置かれる（scripts/copy-kuromoji-dict.js）。
  */
-import type { Granularity } from "./units";
 import type { Segment } from "./render";
 
 export type PatchworkResult = {
@@ -16,7 +15,7 @@ export type PatchworkResult = {
 };
 
 /** targetLength: 出力の文字数の目安。0 以下で (全略)、原文の文字数以上で原文そのまま */
-export type PatchworkParams = { granularity: Granularity; targetLength: number; seed: number };
+export type PatchworkParams = { targetLength: number; seed: number };
 
 export type WorkerRequest =
   | { type: "init"; dicPath: string }

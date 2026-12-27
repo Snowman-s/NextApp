@@ -3,9 +3,10 @@
  *
  * 原文を頭から読み進めながら、短い語句を拾っては先へ飛ばし、
  * 文法的につながる所（「〜から」→名詞、「〜の」→名詞、「気｜が」→「が沈む」など）でだけ (中略) で継ぐ。
+ * 継ぎ目はふつう文節の切れ目で、ときどき文節の中の「名詞｜助詞」の間にもなる。
  * 出力の文は必ず原文の文末（。！？や改行）で終わる。
  */
-import { Granularity, Token, classifyPinned, splitPieces } from "./units";
+import { Token, classifyPinned, splitPieces } from "./units";
 
 /** トークン位置の半開区間 [start, end) */
 export type Span = { start: number; end: number };
@@ -15,7 +16,7 @@ export type Span = { start: number; end: number };
  * - start: 文が終わった（次は新しい文）
  * - renyou: 用言にかかる形（「〜から」「〜は」「〜て、」「ずんずん」）
  * - rentai: 体言にかかる形（「〜の」「長い」「湧き出る」）
- * - noun: 名詞で切った（単語単位のみ。次は助詞「が沈む」）
+ * - noun: 文節の途中の名詞で切った（次は助詞「が沈む」）
  */
 export type LeftState = "start" | "renyou" | "rentai" | "noun";
 
@@ -92,7 +93,7 @@ const caseOf = (t: Token): string | null => {
   return null;
 };
 
-/** 単語単位: 名詞と、その後ろの助詞・「だ」の間で切れるか（「ような気｜がした」も切る。「の｜だ」は切らない） */
+/** 名詞と、その後ろの助詞・「だ」の間で切れるか（「ような気｜がした」も切る。「の｜だ」は切らない） */
 const nounCut = (prev: Token, t: Token) =>
   prev.pos === "名詞" &&
   prev.surface_form !== "の" &&
@@ -178,7 +179,7 @@ function landingOf(t: Token): Landing | null {
   }
 }
 
-export function prepare(tokens: Token[], granularity: Granularity): SpliceDoc {
+export function prepare(tokens: Token[]): SpliceDoc {
   const n = tokens.length;
   const pinned = tokens.map(classifyPinned);
   const pieces = splitPieces(tokens);
@@ -207,7 +208,7 @@ export function prepare(tokens: Token[], granularity: Granularity): SpliceDoc {
       ) {
         cut[i] = 1;
         intra[i] = "aux"; // 「湧き出て｜いる」
-      } else if (granularity === "word" && nounCut(prev, t)) {
+      } else if (nounCut(prev, t)) {
         cut[i] = 1;
         intra[i] = "noun"; // 「気｜がした」
       }
@@ -395,7 +396,7 @@ const SEARCH_CUTS = 1500;
 /** 文を閉じたあと、続く短い文までつなげる確率 */
 const RUN_ON_RATE = 0.25;
 const RUN_ON_CHARS = 20;
-/** 単語単位で、語句を名詞で終える確率 */
+/** 語句を文節の途中の名詞で終える確率（「気 (中略) が沈む」） */
 const NOUN_END_RATE = 0.3;
 
 type Walk = { spans: Span[]; outputChars: number; bareJoins: number };

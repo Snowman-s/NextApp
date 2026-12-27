@@ -20,8 +20,6 @@ import {
   Slider,
   Stack,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import CustomBar from "src/components/CustomBar";
@@ -32,7 +30,6 @@ import {
   patchwork,
   PatchworkResult,
 } from "src/others/word-patchwork/patchwork-client";
-import type { Granularity } from "src/others/word-patchwork/units";
 import type { Segment } from "src/others/word-patchwork/render";
 
 const SAMPLE_TEXT =
@@ -187,7 +184,6 @@ export default function WordPatchwork() {
   const [docId, setDocId] = useState<number | null>(null);
   const [result, setResult] = useState<PatchworkResult | null>(null);
   const [updating, setUpdating] = useState(false);
-  const [granularity, setGranularity] = useState<Granularity>("bunsetsu");
   /** 出力の文字数の目安。原文より長ければ原文そのまま */
   const [targetLength, setTargetLength] = useState(80);
   /** スライダーを動かしている間の値（長文では離すまで targetLength に反映しない） */
@@ -236,7 +232,7 @@ export default function WordPatchwork() {
     }
     const requestId = ++latestRequest.current;
     setUpdating(true);
-    patchwork(docId, { granularity, targetLength: effectiveLength, seed })
+    patchwork(docId, { targetLength: effectiveLength, seed })
       .then((r) => {
         if (requestId === latestRequest.current) setResult(r);
       })
@@ -246,7 +242,7 @@ export default function WordPatchwork() {
       .finally(() => {
         if (requestId === latestRequest.current) setUpdating(false);
       });
-  }, [docId, granularity, effectiveLength, seed]);
+  }, [docId, effectiveLength, seed]);
 
   const onInputChange = useCallback((value: string) => {
     setInput(value);
@@ -296,49 +292,33 @@ export default function WordPatchwork() {
           初期値：芥川龍之介『羅生門』冒頭（青空文庫より。パブリックドメイン）
         </Typography>
 
-        <Stack
-          direction={{ xs: "column", sm: "row" }}
-          spacing={3}
-          alignItems={{ sm: "center" }}
-          sx={{ my: 2 }}
-        >
-          <Box sx={{ flex: 1, px: 1 }}>
-            <Typography variant="body2">
-              残す文字数の目安：{lengthLabel(shownLength, totalChars)}
-            </Typography>
-            <Slider
-              value={sliderFromLength(shownLength, totalChars)}
-              onChange={(_, v) => {
-                const length = lengthAt(v as number);
-                if (liveSlider) setTargetLength(length);
-                else setDragLength(length);
-              }}
-              onChangeCommitted={(_, v) => {
-                // ドラッグなら最後に表示した値、キー操作なら（同じイベント内なので）onChange と同じ計算
-                if (!liveSlider) setTargetLength(dragLength ?? lengthAt(v as number));
-                setDragLength(null);
-              }}
-              min={0}
-              max={SLIDER_MAX}
-              disabled={totalChars === 0}
-              marks={[
-                { value: 0, label: "全略" },
-                { value: SLIDER_MAX, label: "原文" },
-              ]}
-              valueLabelDisplay="auto"
-              valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
-            />
-          </Box>
-          <ToggleButtonGroup
-            exclusive
-            size="small"
-            value={granularity}
-            onChange={(_, v: Granularity | null) => v && setGranularity(v)}
-          >
-            <ToggleButton value="bunsetsu">文節単位</ToggleButton>
-            <ToggleButton value="word">単語単位</ToggleButton>
-          </ToggleButtonGroup>
-        </Stack>
+        <Box sx={{ my: 2, px: 1 }}>
+          <Typography variant="body2">
+            残す文字数の目安：{lengthLabel(shownLength, totalChars)}
+          </Typography>
+          <Slider
+            value={sliderFromLength(shownLength, totalChars)}
+            onChange={(_, v) => {
+              const length = lengthAt(v as number);
+              if (liveSlider) setTargetLength(length);
+              else setDragLength(length);
+            }}
+            onChangeCommitted={(_, v) => {
+              // ドラッグなら最後に表示した値、キー操作なら（同じイベント内なので）onChange と同じ計算
+              if (!liveSlider) setTargetLength(dragLength ?? lengthAt(v as number));
+              setDragLength(null);
+            }}
+            min={0}
+            max={SLIDER_MAX}
+            disabled={totalChars === 0}
+            marks={[
+              { value: 0, label: "全略" },
+              { value: SLIDER_MAX, label: "原文" },
+            ]}
+            valueLabelDisplay="auto"
+            valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
+          />
+        </Box>
 
         <Stack direction="row" spacing={1} alignItems="center" sx={{ my: 2 }}>
           <Button

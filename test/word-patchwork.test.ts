@@ -5,7 +5,7 @@
 import { before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import kuromoji, { IpadicFeatures, Tokenizer } from "kuromoji";
-import { Granularity, normalizeTokens, Token } from "../src/others/word-patchwork/units";
+import { normalizeTokens, Token } from "../src/others/word-patchwork/units";
 import { MARK_CHARS, prepare, splice, SpliceDoc } from "../src/others/word-patchwork/splice";
 import {
   ALL_OMIT_MARK,
@@ -29,7 +29,6 @@ before(
     })
 );
 
-const MODES: Granularity[] = ["bunsetsu", "word"];
 const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
 
 /** 太宰治『走れメロス』より（青空文庫。パブリックドメイン） */
@@ -120,28 +119,24 @@ function checkSpans(doc: SpliceDoc, text: string, length: number, seed: number) 
 describe("splice", () => {
   test("原文以上の文字数は原文そのまま、0 は (全略)", () => {
     for (const text of INPUTS) {
-      for (const mode of MODES) {
-        const doc = prepare(tokensOf(text), mode);
-        assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, doc.totalChars, 1))), text);
-        assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, 1e9, 1))), text);
-        assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, 0, 1))), ALL_OMIT_MARK);
-      }
+      const doc = prepare(tokensOf(text));
+      assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, doc.totalChars, 1))), text);
+      assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, 1e9, 1))), text);
+      assert.equal(segmentsToText(renderSplice(doc.tokens, splice(doc, 0, 1))), ALL_OMIT_MARK);
     }
   });
 
   test("文末で終わる／括弧が釣り合う／(前略)・(後略) の位置／原文の部分列", () => {
     for (const text of INPUTS) {
-      for (const mode of MODES) {
-        const doc = prepare(tokensOf(text), mode);
-        for (const length of [1, 10, 20, 40, 80, 150, 300]) {
-          for (const seed of SEEDS) {
-            const { out, label } = checkSpans(doc, text, length, seed);
-            // (中略) を除けば原文の部分列
-            let pos = 0;
-            for (const ch of stripMarks(out).replace(/\s/g, "")) {
-              pos = text.indexOf(ch, pos) + 1;
-              assert.ok(pos > 0, label);
-            }
+      const doc = prepare(tokensOf(text));
+      for (const length of [1, 10, 20, 40, 80, 150, 300]) {
+        for (const seed of SEEDS) {
+          const { out, label } = checkSpans(doc, text, length, seed);
+          // (中略) を除けば原文の部分列
+          let pos = 0;
+          for (const ch of stripMarks(out).replace(/\s/g, "")) {
+            pos = text.indexOf(ch, pos) + 1;
+            assert.ok(pos > 0, label);
           }
         }
       }
@@ -150,20 +145,18 @@ describe("splice", () => {
 
   test("長い文章では目標の文字数に近い", () => {
     const text = (MELOS + "\n").repeat(40);
-    for (const mode of MODES) {
-      const doc = prepare(tokensOf(text), mode);
-      for (const length of [60, 150, 400, 1500, 6000]) {
-        for (const seed of [1, 2, 3]) {
-          const { res, label } = checkSpans(doc, text, length, seed);
-          assert.equal(res.kind, "spans", label);
-          assert.ok(Math.abs(res.outputChars - length) <= Math.max(10, length * 0.1), `${res.outputChars} ${label}`);
-        }
+    const doc = prepare(tokensOf(text));
+    for (const length of [60, 150, 400, 1500, 6000]) {
+      for (const seed of [1, 2, 3]) {
+        const { res, label } = checkSpans(doc, text, length, seed);
+        assert.equal(res.kind, "spans", label);
+        assert.ok(Math.abs(res.outputChars - length) <= Math.max(10, length * 0.1), `${res.outputChars} ${label}`);
       }
     }
   });
 
   test("出力の文字数は (前略)・(中略)・(後略) を 4 文字として数える", () => {
-    const doc = prepare(tokensOf(MELOS), "bunsetsu");
+    const doc = prepare(tokensOf(MELOS));
     const res = splice(doc, 80, 1);
     const out = segmentsToText(renderSplice(doc.tokens, res));
     const marks = (out.match(MARKS) ?? []).length;
@@ -172,7 +165,7 @@ describe("splice", () => {
   });
 
   test("括弧の中の句点で外側の文が分かれない", () => {
-    const doc = prepare(tokensOf("彼は「行く。」と言った。"), "bunsetsu");
+    const doc = prepare(tokensOf("彼は「行く。」と言った。"));
     const he = positionOf(doc, "彼");
     const said = positionOf(doc, "と言った");
     assert.equal(doc.sentence[he], doc.sentence[said]);
@@ -182,7 +175,7 @@ describe("splice", () => {
 
   test("長い文章でも速い", () => {
     for (const text of ["メロスは走った、".repeat(10000), (MELOS + "\n").repeat(300)]) {
-      const doc = prepare(tokensOf(text), "word");
+      const doc = prepare(tokensOf(text));
       const start = Date.now();
       for (const length of [100, 3000, 50000]) splice(doc, length, 1);
       assert.ok(Date.now() - start < 2000);

@@ -4,7 +4,7 @@
  */
 import type { IpadicFeatures, Tokenizer } from "kuromoji";
 import { buildTokenizer } from "./kuromoji-dict";
-import { Granularity, normalizeTokens, Token } from "./units";
+import { normalizeTokens, Token } from "./units";
 import { prepare, splice, SpliceDoc } from "./splice";
 import { renderSplice } from "./render";
 import type { WorkerRequest, WorkerResponse } from "./patchwork-client";
@@ -29,34 +29,27 @@ const pick = (t: IpadicFeatures): Token => ({
 });
 
 /** 最後に解析した文章（トークンはメインスレッドに送らず、ここに置いておく） */
-let doc: { id: number; tokens: Token[]; totalChars: number; prepared: Map<Granularity, SpliceDoc> } | null = null;
+let doc: { id: number; prepared: SpliceDoc } | null = null;
 let nextDocId = 0;
 
 function handle(msg: WorkerRequest, t: Tokenizer<IpadicFeatures>): WorkerResponse | null {
   if (msg.type === "analyze") {
     const tokens = normalizeTokens(t.tokenize(msg.text).map(pick));
-    const prepared = new Map<Granularity, SpliceDoc>();
-    const bunsetsu = prepare(tokens, "bunsetsu");
-    prepared.set("bunsetsu", bunsetsu);
-    doc = { id: nextDocId++, tokens, totalChars: bunsetsu.totalChars, prepared };
-    return { type: "analyzed", id: msg.id, docId: doc.id, totalChars: doc.totalChars };
+    doc = { id: nextDocId++, prepared: prepare(tokens) };
+    return { type: "analyzed", id: msg.id, docId: doc.id, totalChars: doc.prepared.totalChars };
   }
   if (msg.type === "patchwork") {
     if (!doc || doc.id !== msg.docId) {
       return { type: "failed", id: msg.id, message: "文章が古くなっています。もう一度変換してください" };
     }
-    let prepared = doc.prepared.get(msg.granularity);
-    if (!prepared) {
-      prepared = prepare(doc.tokens, msg.granularity);
-      doc.prepared.set(msg.granularity, prepared);
-    }
+    const { prepared } = doc;
     const result = splice(prepared, msg.targetLength, msg.seed);
     return {
       type: "patchworked",
       id: msg.id,
       result: {
-        segments: renderSplice(doc.tokens, result),
-        originalChars: doc.totalChars,
+        segments: renderSplice(prepared.tokens, result),
+        originalChars: prepared.totalChars,
         outputChars: result.outputChars,
       },
     };

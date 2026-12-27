@@ -10,13 +10,6 @@ export type Token = Pick<
   "surface_form" | "pos" | "pos_detail_1" | "conjugated_form" | "basic_form" | "word_type"
 >;
 
-/**
- * 継ぎ目の細かさ。
- * - bunsetsu: 文節の切れ目でだけ継ぐ
- * - word: 加えて「名詞｜助詞」の間でも継ぐ（「気 (中略) が沈む」）
- */
-export type Granularity = "bunsetsu" | "word";
-
 export type PieceKind =
   | "word" // 語句（文節）
   | "end" // 文末記号（。！？）
@@ -104,7 +97,7 @@ export const isFunctional = (t: Token) =>
   t.pos === "記号" ||
   (t.pos === "フィラー" && (t.surface_form === "と" || t.surface_form === "え"));
 
-/** 文節単位: 直前の語にくっつくか */
+/** 直前の語と同じ文節になるか */
 function attachesToPrevious(t: Token, prev: Token): boolean {
   const { pos, pos_detail_1: d1 } = t;
   if (isFunctional(t)) return true; // 助詞・助動詞・記号（、…）・解析ミスのフィラー「と」「え」

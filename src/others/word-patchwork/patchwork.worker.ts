@@ -25,7 +25,6 @@ const pick = (t: IpadicFeatures): Token => ({
   pos_detail_1: t.pos_detail_1,
   conjugated_form: t.conjugated_form,
   basic_form: t.basic_form,
-  word_type: t.word_type,
 });
 
 /** 最後に解析した文章（トークンはメインスレッドに送らず、ここに置いておく） */
@@ -49,7 +48,6 @@ function handle(msg: WorkerRequest, t: Tokenizer<IpadicFeatures>): WorkerRespons
       id: msg.id,
       result: {
         segments: renderSplice(prepared.tokens, result),
-        originalChars: prepared.totalChars,
         outputChars: result.outputChars,
       },
     };

@@ -7,8 +7,19 @@ import type { IpadicFeatures } from "kuromoji";
 /** kuromoji の IpadicFeatures のうち、ここで使うものだけ */
 export type Token = Pick<
   IpadicFeatures,
-  "surface_form" | "pos" | "pos_detail_1" | "conjugated_form" | "basic_form" | "word_type"
+  "surface_form" | "pos" | "pos_detail_1" | "conjugated_form" | "basic_form"
 >;
+
+/** 空白を除く文字数（サロゲートペアは 1 文字） */
+export function countChars(text: string): number {
+  let n = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c >= 0xdc00 && c <= 0xdfff) continue;
+    if (!/\s/.test(text[i])) n++;
+  }
+  return n;
+}
 
 export type PieceKind =
   | "word" // 語句（文節）
@@ -39,7 +50,6 @@ const symbolToken = (surface: string, detail: string): Token => ({
   pos_detail_1: detail,
   conjugated_form: "*",
   basic_form: surface,
-  word_type: "KNOWN",
 });
 
 const DETAIL_OF: Record<CharClass, string> = {
@@ -123,7 +133,7 @@ export type Piece = { kind: PieceKind; start: number; end: number };
  * 文節に区切る。括弧・句点・空白は単独のピースになる。
  * 返り値はトークンの位置 [start, end)。
  */
-export function splitPieces(tokens: Token[]): Piece[] {
+export function splitPieces(tokens: Token[], pinnedKinds = tokens.map(classifyPinned)): Piece[] {
   const pieces: Piece[] = [];
   let current: Piece | null = null;
   /** 閉じ括弧の直後の付属語（「」と言った」の「と」）は、後ろの自立語と同じ文節にする */
@@ -131,7 +141,7 @@ export function splitPieces(tokens: Token[]): Piece[] {
   let afterClose = false;
 
   tokens.forEach((t, i) => {
-    const pinned = classifyPinned(t);
+    const pinned = pinnedKinds[i];
     if (pinned) {
       current = null;
       needsContent = false;

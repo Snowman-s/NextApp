@@ -58,6 +58,8 @@ async function fetchDictionary(url: string): Promise<ArrayBuffer> {
 /** 構築中の buildTokenizer() を失敗させる（ローダーの中で起きた例外を伝えるため） */
 let failBuild: ((e: Error) => void) | null = null;
 
+const toError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
+
 // kuromoji 標準のローダーは、HTTP エラーや解凍失敗を呼び出し元に伝えずに止まるため差し替える
 BrowserDictionaryLoader.prototype.loadArrayBuffer = (url, callback) => {
   fetchDictionary(url).then(
@@ -66,10 +68,10 @@ BrowserDictionaryLoader.prototype.loadArrayBuffer = (url, callback) => {
         callback(null, buffer);
       } catch (e) {
         // 中身が壊れていて辞書の構築に失敗した（kuromoji はこの例外を呼び出し元に伝えない）
-        failBuild?.(e instanceof Error ? e : new Error(String(e)));
+        failBuild?.(toError(e));
       }
     },
-    (e) => callback(e instanceof Error ? e : new Error(String(e)), null)
+    (e) => callback(toError(e), null)
   );
 };
 

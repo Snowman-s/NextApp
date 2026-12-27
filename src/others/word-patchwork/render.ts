@@ -20,8 +20,6 @@ export const ALL_OMIT_MARK = "(全略)";
 const NO_SPACE_BEFORE_MARK = /[\s、。，．,.！？!?「『（(【〔［[〈《“‘」』）)】〕］\]〉》”’]$/;
 const NO_SPACE_AFTER_MARK = /^[\s、。，．,.！？!?」』）)】〕］\]〉》”’「『（(【〔［[〈《“‘]/;
 
-const isBlank = (s: string) => !/\S/.test(s);
-
 export function renderSplice(tokens: Token[], result: SpliceResult): Segment[] {
   if (tokens.length === 0) return [];
   if (result.kind === "original") return [{ type: "kept", text: tokens.map((t) => t.surface_form).join("") }];
@@ -41,10 +39,13 @@ export function renderSplice(tokens: Token[], result: SpliceResult): Segment[] {
     else raw.push({ type: "kept", text: s });
   };
   let cursor = 0;
+  const isBlank = (a: number, b: number) => {
+    for (let i = a; i < b; i++) if (/\S/.test(tokens[i].surface_form)) return false;
+    return true;
+  };
   const gap = (to: number) => {
-    const g = text(cursor, to);
-    if (g === "") return;
-    if (isBlank(g)) pushKept(g);
+    if (cursor >= to) return;
+    if (isBlank(cursor, to)) pushKept(text(cursor, to));
     else if (raw[raw.length - 1]?.type !== "omitted") raw.push({ type: "omitted" });
   };
   for (const span of result.spans) {

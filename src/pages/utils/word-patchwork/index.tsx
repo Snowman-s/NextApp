@@ -33,6 +33,7 @@ import {
   PatchworkResult,
 } from "src/others/word-patchwork/patchwork-client";
 import type { Segment } from "src/others/word-patchwork/render";
+import { countChars } from "src/others/word-patchwork/units";
 
 /** 入力欄の初期値。画面を開くたびにこの中から 1 つ選ぶ */
 const SAMPLE_TEXTS = [
@@ -92,17 +93,6 @@ const ASSET_PREFIX = process.env.NEXT_PUBLIC_ASSET_PREFIX ?? "";
 const newSeed = () => Math.floor(Math.random() * 2 ** 31);
 
 const errorMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
-
-/** 空白を除く文字数（サロゲートペアは 1 文字）。Worker 側の数え方と同じ */
-function countChars(text: string): number {
-  let n = 0;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    if (c >= 0xdc00 && c <= 0xdfff) continue;
-    if (!/\s/.test(text[i])) n++;
-  }
-  return n;
-}
 
 /**
  * 文字数スライダー（0〜SLIDER_MAX）。左端は (全略)、右端は原文。

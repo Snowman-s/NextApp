@@ -8,8 +8,6 @@ import type { Segment } from "./render";
 
 export type PatchworkResult = {
   segments: Segment[];
-  /** 原文の文字数（空白を除く） */
-  originalChars: number;
   /** 出力の文字数（空白を除き、(中略) は 4 文字） */
   outputChars: number;
 };

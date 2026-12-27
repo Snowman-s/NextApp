@@ -6,7 +6,8 @@
  * 継ぎ目はふつう文節の切れ目で、ときどき文節の中の「名詞｜助詞」の間にもなる。
  * 出力の文は必ず原文の文末（。！？や改行）で終わる。
  */
-import { Token, classifyPinned, splitPieces } from "./units";
+import { OMIT_MARK } from "./render";
+import { PieceKind, Token, classifyPinned, countChars, splitPieces } from "./units";
 
 /** トークン位置の半開区間 [start, end) */
 export type Span = { start: number; end: number };
@@ -30,14 +31,18 @@ const JOINS: Record<LeftState, Landing[]> = {
   noun: ["particle"],
 };
 
-export const canJoin = (left: LeftState, landing: Landing) => JOINS[left].includes(landing);
+const canJoin = (left: LeftState, landing: Landing) => JOINS[left].includes(landing);
 
 /** (中略) の文字数 */
-export const MARK_CHARS = 4;
+export const MARK_CHARS = countChars(OMIT_MARK);
 
 export type SpliceDoc = {
   tokens: Token[];
   n: number;
+  /** トークン → classifyPinned の結果 */
+  pinned: (PieceKind | null)[];
+  /** トークンが改行を含む空白か */
+  newline: Uint8Array;
   /** prefix[i] = tokens[0..i) の空白を除く文字数 */
   prefix: number[];
   /** 位置 i（tokens[i-1] と tokens[i] の間）で切れるか。長さ n+1 */
@@ -58,8 +63,8 @@ export type SpliceDoc = {
   intra: ("aux" | "noun" | null)[];
   /** トークン → 文番号 */
   sentence: Int32Array;
-  /** トークン → それを含む文節の開始位置 */
-  pieceStart: Int32Array;
+  /** 位置 i から始めた文の終わり（括弧の外の文が続くならその終わり）。長さ n+1 */
+  closeAt: Int32Array;
   /** 文番号 → 文の始まりの位置 */
   sentStart: number[];
   /** 文番号 → 文の終わりの位置（文末記号の後ろ） */
@@ -71,10 +76,6 @@ export type SpliceDoc = {
   /** 空白を除く全文字数 */
   totalChars: number;
 };
-
-export const charLength = (s: string) => Array.from(s.replace(/\s/g, "")).length;
-
-const isNewline = (t: Token) => classifyPinned(t) === "space" && /[\r\n]/.test(t.surface_form);
 
 const isNoun = (t: Token) =>
   (t.pos === "名詞" && t.pos_detail_1 !== "非自立" && t.pos_detail_1 !== "接尾") || t.pos === "接頭詞";
@@ -103,8 +104,8 @@ const nounCut = (prev: Token, t: Token) =>
     t.surface_form !== "の") ||
     (t.pos === "助動詞" && t.basic_form === "だ" && t.surface_form !== "な"));
 
-/** 語で終わるときの左側の状態 */
-function wordState(l: Token, next: Token | undefined): { state: LeftState; bare: boolean } | null {
+/** 語で終わるときの左側の状態。名詞で終わるとき（renyou）は「裸の名詞」 */
+function wordState(l: Token, next: Token | undefined): LeftState | null {
   const cf = l.conjugated_form;
   switch (l.pos) {
     case "助詞":
@@ -114,28 +115,27 @@ function wordState(l: Token, next: Token | undefined): { state: LeftState; bare:
         case "副助詞":
         case "接続助詞":
         case "副詞化":
-          return { state: "renyou", bare: false };
+          return "renyou";
         case "連体化":
         case "並立助詞":
-          return { state: "rentai", bare: false };
+          return "rentai";
         default:
           return null;
       }
     case "連体詞":
-      return { state: "rentai", bare: false };
+      return "rentai";
     case "副詞":
     case "接続詞":
-      return { state: "renyou", bare: false };
+      return "renyou";
     case "動詞":
     case "形容詞":
     case "助動詞":
-      if (cf.startsWith("連用")) return { state: "renyou", bare: false };
-      if (cf.startsWith("体言接続")) return { state: "rentai", bare: false };
-      if (cf === "基本形" && next && isNoun(next)) return { state: "rentai", bare: false };
+      if (cf.startsWith("連用")) return "renyou";
+      if (cf.startsWith("体言接続")) return "rentai";
+      if (cf === "基本形" && next && isNoun(next)) return "rentai";
       return null;
     case "名詞":
-      if (l.pos_detail_1 === "非自立") return null;
-      return { state: "renyou", bare: true };
+      return l.pos_detail_1 === "非自立" ? null : "renyou";
     default:
       return null;
   }
@@ -149,8 +149,8 @@ const NEEDS_COMPLEMENT = new Set([
   "する", "なる", "ある", "ない", "無い", "いる", "居る", "おる", "できる", "出来る", "いう",
 ]);
 
-function landingOf(t: Token): Landing | null {
-  switch (classifyPinned(t)) {
+function landingOf(t: Token, kind: PieceKind | null): Landing | null {
+  switch (kind) {
     case "open":
       return "open";
     case "close":
@@ -159,11 +159,8 @@ function landingOf(t: Token): Landing | null {
     case "space":
       return null;
   }
+  if (isNoun(t)) return "noun";
   switch (t.pos) {
-    case "名詞":
-      return t.pos_detail_1 === "非自立" || t.pos_detail_1 === "接尾" ? null : "noun";
-    case "接頭詞":
-      return "noun";
     case "連体詞":
       return "rentai";
     case "動詞":
@@ -182,19 +179,19 @@ function landingOf(t: Token): Landing | null {
 export function prepare(tokens: Token[]): SpliceDoc {
   const n = tokens.length;
   const pinned = tokens.map(classifyPinned);
-  const pieces = splitPieces(tokens);
+  const newline = new Uint8Array(n);
+  for (let i = 0; i < n; i++) newline[i] = pinned[i] === "space" && /[\r\n]/.test(tokens[i].surface_form) ? 1 : 0;
+  const pieces = splitPieces(tokens, pinned);
 
   const prefix = new Array<number>(n + 1);
   prefix[0] = 0;
-  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + charLength(tokens[i].surface_form);
+  for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + countChars(tokens[i].surface_form);
 
   const cut = new Uint8Array(n + 1);
   const intra: ("aux" | "noun" | null)[] = new Array(n + 1).fill(null);
-  const pieceStart = new Int32Array(n);
   cut[n] = 1;
   for (const p of pieces) {
     cut[p.start] = 1;
-    for (let i = p.start; i < p.end; i++) pieceStart[i] = p.start;
     if (p.kind !== "word") continue;
     for (let i = p.start + 1; i < p.end; i++) {
       const prev = tokens[i - 1];
@@ -224,7 +221,7 @@ export function prepare(tokens: Token[]): SpliceDoc {
       ctx[i] = stack.length > 0 ? stack[stack.length - 1] : -1;
       if (pinned[i] === "open") stack.push(i);
       else if (pinned[i] === "close" && stack.length > 0) closeOf[stack.pop()!] = i;
-      else if (isNewline(tokens[i])) stack.length = 0; // 閉じていない括弧が後ろを全部飲み込まないように
+      else if (newline[i]) stack.length = 0; // 閉じていない括弧が後ろを全部飲み込まないように
     }
     ctx[n] = stack.length > 0 ? stack[stack.length - 1] : -1;
   }
@@ -236,32 +233,30 @@ export function prepare(tokens: Token[]): SpliceDoc {
   const finalStart: number[] = [];
   const penultStart: number[] = [];
   {
-    let nextId = 0;
     const newSentence = () => {
-      sentStart.push(-1);
       sentEnd.push(0);
       finalStart.push(-1);
       penultStart.push(-1);
-      return nextId++;
+      return sentStart.push(-1) - 1;
     };
+    const hasWord = (s: number) => finalStart[s] >= 0;
     let cur = newSentence();
     const stack: number[] = [];
-    const hasWord = new Set<number>();
     let lastEnded = -1;
     for (const p of pieces) {
       let sid = cur;
       switch (p.kind) {
         case "word":
-          hasWord.add(cur);
           lastEnded = -1;
-          penultStart[cur] = finalStart[cur] >= 0 ? finalStart[cur] : p.start;
+          penultStart[cur] = hasWord(cur) ? finalStart[cur] : p.start;
           finalStart[cur] = p.start;
           break;
         case "end":
-          if (!hasWord.has(cur) && lastEnded >= 0) sid = lastEnded; // 「！？」の後ろの句点
-          if (hasWord.has(cur)) {
+          if (hasWord(cur)) {
             lastEnded = cur;
             cur = newSentence();
+          } else if (lastEnded >= 0) {
+            sid = lastEnded; // 「！？」の後ろの句点
           }
           break;
         case "open":
@@ -275,9 +270,9 @@ export function prepare(tokens: Token[]): SpliceDoc {
           lastEnded = -1;
           break;
         case "space":
-          if (/[\r\n]/.test(tokens[p.start].surface_form)) {
+          if (newline[p.start]) {
             stack.length = 0;
-            if (hasWord.has(cur)) cur = newSentence();
+            if (hasWord(cur)) cur = newSentence();
             sid = cur;
             lastEnded = -1;
           }
@@ -293,45 +288,54 @@ export function prepare(tokens: Token[]): SpliceDoc {
   const left: (LeftState | null)[] = new Array(n + 1).fill(null);
   const bare = new Uint8Array(n + 1);
   const landing: (Landing | null)[] = new Array(n + 1).fill(null);
+  /** 切れ目 b で終えたときの左側の状態 */
+  const leftAt = (b: number): LeftState | null => {
+    const kl = pinned[b - 1];
+    const kn = b < n ? pinned[b] : null;
+    if (kl === "open") return null;
+    if (b === n || newline[b]) return "start";
+    if (kl === "space") {
+      let j = b - 1;
+      while (j > 0 && pinned[j - 1] === "space") j--;
+      return j === 0 || pinned[j - 1] === "end" ? "start" : null;
+    }
+    if (kl === "end") return kn === "end" || kn === "close" ? null : "start";
+    if (kl === "close") {
+      let j = b - 1;
+      while (j >= 0 && pinned[j] === "close") j--;
+      return j >= 0 && pinned[j] === "end" && (kn === "open" || kn === "space") ? "start" : null;
+    }
+    if (intra[b] === "noun") return "noun";
+    const l = tokens[b - 1];
+    if (l.pos !== "記号") return wordState(l, tokens[b]);
+    // 読点は透過（「〜て、」「下人は、」）
+    const comma = l.surface_form === "、" || l.surface_form === "，";
+    return comma && b >= 2 && pinned[b - 2] === null ? wordState(tokens[b - 2], tokens[b]) : null;
+  };
   left[0] = "start";
   for (let b = 1; b <= n; b++) {
     if (!cut[b]) continue;
-    const l = tokens[b - 1];
-    const next = b < n ? tokens[b] : undefined;
-    const kl = pinned[b - 1];
-    const kn = b < n ? pinned[b] : null;
-    let st: { state: LeftState; bare: boolean } | null = null;
-    if (kl === "open") st = null;
-    else if (!next || isNewline(next)) st = { state: "start", bare: false };
-    else if (kl === "space") {
-      let j = b - 1;
-      while (j > 0 && pinned[j - 1] === "space") j--;
-      st = j === 0 || pinned[j - 1] === "end" ? { state: "start", bare: false } : null;
-    } else if (kl === "end") {
-      st = kn === "end" || kn === "close" ? null : { state: "start", bare: false };
-    } else if (kl === "close") {
-      let j = b - 1;
-      while (j >= 0 && pinned[j] === "close") j--;
-      st = j >= 0 && pinned[j] === "end" && (kn === "open" || kn === "space") ? { state: "start", bare: false } : null;
-    } else if (intra[b] === "noun") {
-      st = { state: "noun", bare: false };
-    } else if (l.pos === "記号") {
-      // 読点は透過（「〜て、」「下人は、」）
-      st = (l.surface_form === "、" || l.surface_form === "，") && b >= 2 && pinned[b - 2] === null
-        ? wordState(tokens[b - 2], next)
-        : null;
-    } else {
-      st = wordState(l, next);
-    }
-    if (st) {
-      left[b] = st.state;
-      bare[b] = st.bare ? 1 : 0;
+    left[b] = leftAt(b);
+    if (left[b] === "renyou") {
+      // 名詞（読点の前の名詞を含む）で終わる renyou が「裸の名詞」
+      const w = tokens[b - 1].pos === "記号" ? tokens[b - 2] : tokens[b - 1];
+      bare[b] = w.pos === "名詞" ? 1 : 0;
     }
   }
   for (let b = 0; b < n; b++) {
     if (!cut[b]) continue;
     if (intra[b] === "noun") landing[b] = "particle";
-    else if (intra[b] === null) landing[b] = landingOf(tokens[b]);
+    else if (intra[b] === null) landing[b] = landingOf(tokens[b], pinned[b]);
+  }
+
+  // 位置 i から文の終わりまで: 閉じ括弧・文末・空白は 1 つずつ、語句はその文の終わりまで進む
+  const closeAt = new Int32Array(n + 1);
+  closeAt[n] = n;
+  for (let i = n - 1; i >= 0; i--) {
+    const k = pinned[i];
+    if (left[i] === "start") closeAt[i] = i;
+    else if (k === "close" || k === "end" || k === "space") closeAt[i] = closeAt[i + 1];
+    else closeAt[i] = closeAt[Math.max(i + 1, sentEnd[sentence[i]])];
   }
 
   const nextCut = new Int32Array(n + 1);
@@ -347,6 +351,8 @@ export function prepare(tokens: Token[]): SpliceDoc {
   return {
     tokens,
     n,
+    pinned,
+    newline,
     prefix,
     cut,
     left,
@@ -357,7 +363,7 @@ export function prepare(tokens: Token[]): SpliceDoc {
     nextCut,
     intra,
     sentence,
-    pieceStart,
+    closeAt,
     sentStart,
     sentEnd,
     finalStart,
@@ -393,11 +399,20 @@ const STOP_MARGIN = 12;
 const CLOSE_MARGIN = 24;
 /** 着地点を探す範囲（切れ目の数） */
 const SEARCH_CUTS = 1500;
-/** 文を閉じたあと、続く短い文までつなげる確率 */
+/** 文を閉じたあと、続く短い文（RUN_ON_CHARS 文字まで）までつなげる確率 */
 const RUN_ON_RATE = 0.25;
 const RUN_ON_CHARS = 20;
 /** 語句を文節の途中の名詞で終える確率（「気 (中略) が沈む」） */
 const NOUN_END_RATE = 0.3;
+/** 1 つの語句の文節数は 1〜MAX_PIECES から選ぶ */
+const MAX_PIECES = 3;
+/** 文の長さの目安は、文ごとに SENTENCE_CHARS〜SENTENCE_CHARS + SENTENCE_CHARS_RANGE から選ぶ */
+const SENTENCE_CHARS = 30;
+const SENTENCE_CHARS_RANGE = 40;
+/** 最初の語句を原文の頭から拾う確率 */
+const HEAD_START_RATE = 0.6;
+/** 裸の名詞での継ぎ目 1 つあたりの減点 */
+const BARE_JOIN_PENALTY = 0.03;
 /*
  * 以下の 3 つは「自然な文」（natural）のときだけ使う
  */
@@ -410,15 +425,18 @@ const MIN_SENTENCE_CHARS = 20;
 
 type Walk = { spans: Span[]; outputChars: number; bareJoins: number };
 
+/** 位置 end より後ろに原文が残っていれば、末尾の (後略) の文字数 */
+const tailMarkChars = (doc: SpliceDoc, end: number) => (doc.totalChars > doc.prefix[end] ? MARK_CHARS : 0);
+
 function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolean): Walk {
-  const { n, prefix, tokens, left } = doc;
+  const { n, prefix, tokens, left, closeAt } = doc;
   const total = doc.totalChars;
   const spans: Span[] = [];
   let pos = 0;
   let state: LeftState = "start";
   let outputChars = 0;
   let sentenceChars = 0;
-  const newSentenceTarget = () => 30 + rng() * 40;
+  const newSentenceTarget = () => SENTENCE_CHARS + rng() * SENTENCE_CHARS_RANGE;
   let sentenceTarget = newSentenceTarget();
   const newJoinLimit = () => (natural ? 1 + Math.floor(rng() * MAX_JOINS) : Infinity);
   let joinLimit = newJoinLimit();
@@ -428,17 +446,6 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
   /** 直前の文が MIN_SENTENCE_CHARS より短かったか */
   let prevShort = false;
   let bareJoins = 0;
-
-  /** 文の終わり（括弧の外の文が続くならその終わり）まで進める */
-  const closeFrom = (from: number) => {
-    let e = from;
-    while (e < n && left[e] !== "start") {
-      const k = classifyPinned(tokens[e]);
-      if (k === "close" || k === "end" || k === "space") e++;
-      else e = Math.max(e + 1, doc.sentEnd[doc.sentence[e]]);
-    }
-    return e;
-  };
 
   const hasPredicate = (a: number, b: number) => {
     for (let i = a; i < b; i++) if (isPredicate(tokens[i])) return true;
@@ -459,7 +466,7 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
   const buildSpan = (b: number, landing: Landing, pieces: number, minChars: number, close: boolean) => {
     let e = b;
     if (close || landing === "open") {
-      e = closeFrom(b + 1);
+      e = closeAt[b + 1];
     } else {
       let steps = 0;
       let needPredicate = landing === "particle"; // 「が」だけで終わらない（「が沈む」まで）
@@ -473,8 +480,9 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
         const st = left[e];
         if (e >= n || st === "start") break;
         if (st === null || needPredicate || prefix[e] - prefix[b] < minChars) continue;
+        if (st === "noun" && !nounEnd) continue;
         // 名詞での切れ目は文節の途中なので、その文節を数に入れる
-        if (st === "noun" ? !nounEnd || steps + 1 < pieces : steps < pieces) continue;
+        if (steps + (st === "noun" ? 1 : 0) < pieces) continue;
         // 文の最後の文節は、文を閉じる語句にしか入れない
         const f = doc.finalStart[doc.sentence[e - 1]];
         if (e <= f || doc.intra[e] === "aux") break;
@@ -483,9 +491,9 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
     if (left[e] === "start" && e < n && rng() < RUN_ON_RATE) {
       // 「が沈む。ずんずん沈む。」のように、続く短い文まで拾う
       let s = e;
-      while (s < n && classifyPinned(tokens[s]) === "space" && !isNewline(tokens[s])) s++;
-      if (s < n && !isNewline(tokens[s]) && classifyPinned(tokens[s]) === null) {
-        const e2 = closeFrom(Math.max(s + 1, doc.sentEnd[doc.sentence[s]]));
+      while (s < n && doc.pinned[s] === "space" && !doc.newline[s]) s++;
+      if (s < n && doc.pinned[s] === null) {
+        const e2 = closeAt[Math.max(s + 1, doc.sentEnd[doc.sentence[s]])];
         if (prefix[e2] - prefix[e] <= RUN_ON_CHARS) e = e2;
       }
     }
@@ -494,7 +502,7 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
 
   const emit = (b: number, e: number) => {
     const last = spans[spans.length - 1];
-    const seam = last ? prefix[b] > prefix[last.end] : prefix[b] > 0;
+    const seam = prefix[b] > prefix[last?.end ?? 0];
     if (seam) {
       outputChars += MARK_CHARS;
       if (state !== "start") {
@@ -509,17 +517,18 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
     const chars = prefix[e] - prefix[b];
     outputChars += chars;
     sentenceChars += chars;
-    for (let i = b; i < e; i++) {
-      const t = tokens[i];
-      if (isPredicate(t)) cases.clear();
-      else {
-        const c = caseOf(t);
-        if (c) cases.add(c);
-      }
-    }
     pos = e;
     state = left[e] ?? "start";
-    if (state === "start") {
+    if (state !== "start") {
+      for (let i = b; i < e; i++) {
+        const t = tokens[i];
+        if (isPredicate(t)) cases.clear();
+        else {
+          const c = caseOf(t);
+          if (c) cases.add(c);
+        }
+      }
+    } else {
       prevShort = natural && sentenceChars < MIN_SENTENCE_CHARS;
       sentenceChars = 0;
       sentenceTarget = newSentenceTarget();
@@ -529,13 +538,12 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
     }
   };
 
-  let first = true;
   while (pos < n) {
     const restText = total - prefix[pos];
     if (restText === 0) break;
     const budget = target - outputChars;
     // 括弧の中では止めない（閉じ括弧まで行く）
-    if (state === "start" && !first && budget < STOP_MARGIN && doc.ctx[pos] < 0) break;
+    if (state === "start" && spans.length > 0 && budget < STOP_MARGIN && doc.ctx[pos] < 0) break;
     if (budget >= restText) {
       emit(pos, n);
       break;
@@ -546,18 +554,17 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
     // 飛ばす文字数: 残りの原文と残りの予算の比から決める
     let skip = 0;
     let minChars = 0;
-    if (!(first && rng() < 0.6)) {
+    if (!(spans.length === 0 && rng() < HEAD_START_RATE)) {
       const r = Math.max(budget, 1) / restText;
       skip = (SPAN_CHARS + MARK_CHARS) / r - SPAN_CHARS;
       if (skip < MIN_SKIP) {
         skip = MIN_SKIP;
         minChars = Math.max(0, (r * MIN_SKIP - MARK_CHARS) / (1 - r));
       }
-      skip *= 0.5 + rng();
+      skip *= 0.5 + rng(); // 0.5〜1.5 倍に揺らす
     }
-    first = false;
     if (natural) minChars = Math.max(minChars, MIN_SPAN_CHARS);
-    const pieces = 1 + Math.floor(rng() * 3);
+    const pieces = 1 + Math.floor(rng() * MAX_PIECES);
 
     let q = lowerBound(prefix, prefix[pos] + skip, pos, n);
     const c = doc.ctx[pos];
@@ -567,7 +574,7 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
       const last = doc.sentStart[doc.sentence[quoteEnd - 1]];
       if (state === "start" && last === pos) {
         // 最後の文がすぐ後ろ: 飛ばさずに閉じ括弧の先まで続ける
-        emit(pos, closeFrom(pos + 1));
+        emit(pos, closeAt[pos + 1]);
         continue;
       }
       q = last > pos ? last : quoteEnd;
@@ -582,7 +589,7 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
       const s = doc.sentence[b];
       if (state === "start" && b > 0 && landing !== "open" && landing !== "close") {
         // 「(中略) 沈む。」にしない（「待て。」のような 1 文節だけの文は丸ごとなのでよい）
-        if (doc.pieceStart[b] === doc.finalStart[s] && doc.penultStart[s] !== doc.finalStart[s]) continue;
+        if (b >= doc.finalStart[s] && doc.penultStart[s] !== doc.finalStart[s]) continue;
       }
       if (close && landing !== "close" && b < doc.penultStart[s]) continue;
       const e = buildSpan(b, landing, pieces, minChars, close);
@@ -599,15 +606,14 @@ function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolea
     if (found) {
       emit(found.b, found.e);
     } else if (state === "start") {
-      const end = c >= 0 ? doc.closeOf[c] : -1;
-      if (end < 0) break;
-      emit(end, closeFrom(end + 1)); // 括弧の中で行き詰まった: 閉じ括弧から続ける
+      if (quoteEnd < 0) break;
+      emit(quoteEnd, closeAt[quoteEnd + 1]); // 括弧の中で行き詰まった: 閉じ括弧から続ける
     } else {
       // つなげる先がない: 今の文を最後まで続ける
-      emit(pos, closeFrom(pos));
+      emit(pos, closeAt[pos]);
     }
   }
-  if (prefix[n] > prefix[pos]) outputChars += MARK_CHARS; // 末尾の (中略)
+  outputChars += tailMarkChars(doc, pos);
   return { spans, outputChars, bareJoins };
 }
 
@@ -639,7 +645,7 @@ export function splice(doc: SpliceDoc, targetLength: number, seed: number, natur
   for (let i = 0; i < walks; i++) {
     const w = walk(doc, targetLength, rng, natural);
     if (w.spans.length === 0) continue;
-    const score = Math.abs(w.outputChars - targetLength) / Math.max(targetLength, 30) + 0.03 * w.bareJoins;
+    const score = Math.abs(w.outputChars - targetLength) / Math.max(targetLength, 30) + BARE_JOIN_PENALTY * w.bareJoins;
     if (score < bestScore) {
       best = w;
       bestScore = score;
@@ -648,8 +654,7 @@ export function splice(doc: SpliceDoc, targetLength: number, seed: number, natur
   if (!best) {
     // どこにも着地できなかった: 最初の文だけ出す
     const end = doc.sentEnd[doc.sentence[0]];
-    const spans = [{ start: 0, end }];
-    return { kind: "spans", spans, outputChars: doc.prefix[end] + (doc.prefix[doc.n] > doc.prefix[end] ? MARK_CHARS : 0) };
+    return { kind: "spans", spans: [{ start: 0, end }], outputChars: doc.prefix[end] + tailMarkChars(doc, end) };
   }
   return { kind: "spans", spans: best.spans, outputChars: best.outputChars };
 }

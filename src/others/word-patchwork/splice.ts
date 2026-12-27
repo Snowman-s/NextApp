@@ -5,7 +5,7 @@
  * 文法的につながる所（「〜から」→名詞、「〜の」→名詞、「気｜が」→「が沈む」など）でだけ (中略) で継ぐ。
  * 出力の文は必ず原文の文末（。！？や改行）で終わる。
  */
-import { AUX_VERBS, Granularity, Token, classifyPinned, splitPieces } from "./units";
+import { Granularity, Token, classifyPinned, splitPieces } from "./units";
 
 /** トークン位置の半開区間 [start, end) */
 export type Span = { start: number; end: number };
@@ -203,7 +203,7 @@ export function prepare(tokens: Token[], granularity: Granularity): SpliceDoc {
         prev.pos_detail_1 === "接続助詞" &&
         (prev.surface_form === "て" || prev.surface_form === "で") &&
         t.pos === "動詞" &&
-        AUX_VERBS.has(t.basic_form)
+        t.pos_detail_1 === "非自立"
       ) {
         cut[i] = 1;
         intra[i] = "aux"; // 「湧き出て｜いる」

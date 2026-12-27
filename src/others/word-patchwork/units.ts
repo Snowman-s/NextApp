@@ -98,13 +98,6 @@ export function classifyPinned(t: Token): PieceKind | null {
   return null;
 }
 
-/** 「て」「で」のあとに続くと補助動詞になる動詞 */
-export const AUX_VERBS = new Set([
-  "いる", "居る", "おる", "ある", "くる", "来る", "いく", "行く", "ゆく",
-  "おく", "置く", "しまう", "みる", "見る", "くれる", "やる", "もらう",
-  "下さる", "くださる", "あげる", "いただく", "頂く",
-]);
-
 export const isFunctional = (t: Token) =>
   t.pos === "助詞" ||
   t.pos === "助動詞" ||
@@ -127,14 +120,6 @@ function attachesToPrevious(t: Token, prev: Token): boolean {
   if (pos === "動詞") {
     if (prev.pos === "名詞" && prev.pos_detail_1 === "サ変接続") return true; // 決意＋した
     if (prev.pos === "動詞" && prev.conjugated_form.startsWith("連用")) return true; // 起き＋上って
-    if (
-      prev.pos === "助詞" &&
-      prev.pos_detail_1 === "接続助詞" &&
-      (prev.surface_form === "て" || prev.surface_form === "で") &&
-      AUX_VERBS.has(t.basic_form)
-    ) {
-      return true; // 言って＋居られぬ
-    }
   }
   return false;
 }

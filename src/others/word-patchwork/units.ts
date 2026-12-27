@@ -58,14 +58,13 @@ const DETAIL_OF: Record<CharClass, string> = {
 };
 
 /**
- * 解析結果の補正。
- * - 「!?」」「)」」「!!　」のような記号だけのトークン（未知語として名詞になる）を、記号の種類ごとに分割する
- * - 既知の誤解析（「当りまえ」の「まえ」が動詞、「此の」の「此」が未知語）を直す
+ * 解析結果の補正: 「!?」」「)」」「!!　」のような記号だけのトークン（未知語として名詞になる）を、
+ * 記号の種類ごとに分割する。括弧や文末を正しく扱うために必要。
+ * それ以外の誤解析は個別に直さない（切りがないため）。
  */
 export function normalizeTokens(tokens: Token[]): Token[] {
   const out: Token[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const t = tokens[i];
+  for (const t of tokens) {
     const chars = Array.from(t.surface_form);
     const classes = chars.map(charClass);
     if (chars.length > 1 && classes.every((c) => c !== null)) {
@@ -83,31 +82,6 @@ export function normalizeTokens(tokens: Token[]): Token[] {
         run += c;
       });
       flush();
-      continue;
-    }
-    if (t.pos === "動詞" && t.basic_form === "まえる") {
-      // 「当りまえ」は「当り（動詞）＋まえ（動詞）」と解析されるので 1 つの名詞にする
-      const prev = out[out.length - 1];
-      if (prev && prev.pos === "動詞" && prev.conjugated_form.startsWith("連用")) {
-        out.pop();
-        const surface = prev.surface_form + t.surface_form;
-        out.push({ ...t, surface_form: surface, basic_form: surface, pos: "名詞", pos_detail_1: "一般", conjugated_form: "*" });
-      } else {
-        out.push({ ...t, pos: "名詞", pos_detail_1: "一般", conjugated_form: "*" });
-      }
-      continue;
-    }
-    const next = tokens[i + 1];
-    if ((t.surface_form === "此" || t.surface_form === "其") && next?.surface_form === "の") {
-      out.push({
-        ...t,
-        surface_form: t.surface_form + "の",
-        pos: "連体詞",
-        pos_detail_1: "*",
-        basic_form: t.surface_form + "の",
-        word_type: "KNOWN",
-      });
-      i++;
       continue;
     }
     out.push(t);

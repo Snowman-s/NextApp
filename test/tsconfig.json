@@ -1,0 +1,12 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "incremental": false,
+    "module": "commonjs",
+    "target": "es2019",
+    "rootDir": "..",
+    "outDir": "../.test-build"
+  },
+  "include": ["./**/*.ts", "../src/others/word-patchwork/kuromoji-loader.d.ts"]
+}

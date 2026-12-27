@@ -1,7 +1,7 @@
 /**
  * 単語パッチワークの Web Worker を呼び出すクライアント側。
  * 形態素解析・文節化・継ぎはぎはすべて Worker 内で行い、メインスレッド（画面）を止めない。
- * 辞書（約 17MB）は loadTokenizer() を呼んだときに初めて読み込む。
+ * 辞書（約 17MB）は loadDictionary() を呼んだときに初めて読み込む。
  * 辞書は public/kuromoji/dict/ に置かれる（scripts/copy-kuromoji-dict.js）。
  */
 import type { Granularity } from "./units";
@@ -72,11 +72,11 @@ function reset(error: Error) {
 }
 
 /** 辞書を読み込む（一度だけ）。失敗したら次の呼び出しでやり直す */
-export function loadTokenizer(): Promise<void> {
+export function loadDictionary(): Promise<void> {
   if (!ready) {
     setLoadState("loading");
     ready = new Promise<void>((resolve, reject) => {
-      const w = new Worker(new URL("./tokenizer.worker.ts", import.meta.url));
+      const w = new Worker(new URL("./patchwork.worker.ts", import.meta.url));
       worker = w;
       const fail = (message: string) => {
         clearTimeout(timer);
@@ -115,7 +115,7 @@ export function loadTokenizer(): Promise<void> {
 type Request = { type: "analyze"; text: string } | ({ type: "patchwork"; docId: number } & PatchworkParams);
 
 async function request(req: Request): Promise<WorkerResponse> {
-  await loadTokenizer();
+  await loadDictionary();
   const w = worker;
   if (!w) throw new Error("辞書が読み込まれていません");
   const id = nextId++;

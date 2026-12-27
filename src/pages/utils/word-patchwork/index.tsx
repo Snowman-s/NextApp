@@ -28,10 +28,10 @@ import CustomBar from "src/components/CustomBar";
 import {
   analyze,
   loadStateStore,
-  loadTokenizer,
+  loadDictionary,
   patchwork,
   PatchworkResult,
-} from "src/others/word-patchwork/tokenizer";
+} from "src/others/word-patchwork/patchwork-client";
 import type { Granularity } from "src/others/word-patchwork/units";
 import type { Segment } from "src/others/word-patchwork/render";
 
@@ -202,7 +202,7 @@ export default function WordPatchwork() {
     // 非同期のトランジション: 終わるまで converting が true になる
     startConverting(async () => {
       try {
-        await loadTokenizer();
+        await loadDictionary();
       } catch (e) {
         console.error(e);
         setError(`辞書の読み込みに失敗しました：${errorMessage(e)}`);

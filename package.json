@@ -11,8 +11,7 @@
     "lint": "next lint",
     "test": "tsc -p test/tsconfig.json && node --test .test-build/test/word-patchwork.test.js",
     "confirm": "serve out/",
-    "export": "next export",
-    "deploy:gh-pages": "gh-pages -d out -m 'Update [skip ci]' -t"
+    "export": "next export"
   },
   "dependencies": {
     "@emotion/react": "^11.10.4",
@@ -22,7 +21,6 @@
     "@types/p5": "^1.7.6",
     "bnf": "^1.0.1",
     "computation-system": "^0.3.0",
-    "gh-pages": "^6.3.0",
     "kuromoji": "^0.1.2",
     "next": "^15.3.4",
     "p5": "1.1.8",

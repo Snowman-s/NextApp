@@ -60,7 +60,6 @@ const DETAIL_OF: Record<CharClass, string> = {
 /**
  * 解析結果の補正: 「!?」」「)」」「!!　」のような記号だけのトークン（未知語として名詞になる）を、
  * 記号の種類ごとに分割する。括弧や文末を正しく扱うために必要。
- * それ以外の誤解析は個別に直さない（切りがないため）。
  */
 export function normalizeTokens(tokens: Token[]): Token[] {
   const out: Token[] = [];

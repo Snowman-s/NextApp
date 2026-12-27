@@ -43,7 +43,7 @@ function handle(msg: WorkerRequest, t: Tokenizer<IpadicFeatures>): WorkerRespons
       return { type: "failed", id: msg.id, message: "文章が古くなっています。もう一度変換してください" };
     }
     const { prepared } = doc;
-    const result = splice(prepared, msg.targetLength, msg.seed);
+    const result = splice(prepared, msg.targetLength, msg.seed, msg.natural);
     return {
       type: "patchworked",
       id: msg.id,

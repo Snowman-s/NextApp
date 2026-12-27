@@ -14,8 +14,11 @@ export type PatchworkResult = {
   outputChars: number;
 };
 
-/** targetLength: 出力の文字数の目安。0 以下で (全略)、原文の文字数以上で原文そのまま */
-export type PatchworkParams = { targetLength: number; seed: number };
+/**
+ * targetLength: 出力の文字数の目安。0 以下で (全略)、原文の文字数以上で原文そのまま
+ * natural: 自然な文（短い切れ端の語句、(中略) の多すぎる文、短い文の連続を避ける）
+ */
+export type PatchworkParams = { targetLength: number; seed: number; natural: boolean };
 
 export type WorkerRequest =
   | { type: "init"; dicPath: string }

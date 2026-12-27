@@ -398,10 +398,19 @@ const RUN_ON_RATE = 0.25;
 const RUN_ON_CHARS = 20;
 /** 語句を文節の途中の名詞で終える確率（「気 (中略) が沈む」） */
 const NOUN_END_RATE = 0.3;
+/*
+ * 以下の 3 つは「自然な文」（natural）のときだけ使う
+ */
+/** 文を閉じない語句の最低文字数（「その (中略)」「私 (中略)」を避ける） */
+const MIN_SPAN_CHARS = 4;
+/** 1 つの文の中の (中略) の上限は、文ごとに 1〜MAX_JOINS から選ぶ */
+const MAX_JOINS = 4;
+/** これより短い文のすぐ次の文は、この文字数に届くまで閉じない（短い文を続けない） */
+const MIN_SENTENCE_CHARS = 20;
 
 type Walk = { spans: Span[]; outputChars: number; bareJoins: number };
 
-function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
+function walk(doc: SpliceDoc, target: number, rng: () => number, natural: boolean): Walk {
   const { n, prefix, tokens, left } = doc;
   const total = doc.totalChars;
   const spans: Span[] = [];
@@ -411,7 +420,13 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
   let sentenceChars = 0;
   const newSentenceTarget = () => 30 + rng() * 40;
   let sentenceTarget = newSentenceTarget();
+  const newJoinLimit = () => (natural ? 1 + Math.floor(rng() * MAX_JOINS) : Infinity);
+  let joinLimit = newJoinLimit();
   const cases = new Set<string>();
+  /** 今の文の中の (中略) の数 */
+  let joins = 0;
+  /** 直前の文が MIN_SENTENCE_CHARS より短かったか */
+  let prevShort = false;
   let bareJoins = 0;
 
   /** 文の終わり（括弧の外の文が続くならその終わり）まで進める */
@@ -482,7 +497,11 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
     const seam = last ? prefix[b] > prefix[last.end] : prefix[b] > 0;
     if (seam) {
       outputChars += MARK_CHARS;
-      sentenceChars += MARK_CHARS;
+      if (state !== "start") {
+        // 文の中の (中略) だけを、その文の長さと継ぎ目の数に入れる
+        joins++;
+        sentenceChars += MARK_CHARS;
+      }
       if (last && doc.bare[last.end]) bareJoins++;
     }
     if (last && !seam) last.end = e;
@@ -501,9 +520,12 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
     pos = e;
     state = left[e] ?? "start";
     if (state === "start") {
+      prevShort = natural && sentenceChars < MIN_SENTENCE_CHARS;
       sentenceChars = 0;
       sentenceTarget = newSentenceTarget();
       cases.clear();
+      joins = 0;
+      joinLimit = newJoinLimit();
     }
   };
 
@@ -518,7 +540,8 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
       emit(pos, n);
       break;
     }
-    const close = state !== "start" && (sentenceChars >= sentenceTarget || budget < CLOSE_MARGIN);
+    const close =
+      state !== "start" && (sentenceChars >= sentenceTarget || budget < CLOSE_MARGIN || joins + 1 >= joinLimit);
 
     // 飛ばす文字数: 残りの原文と残りの予算の比から決める
     let skip = 0;
@@ -533,6 +556,7 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
       skip *= 0.5 + rng();
     }
     first = false;
+    if (natural) minChars = Math.max(minChars, MIN_SPAN_CHARS);
     const pieces = 1 + Math.floor(rng() * 3);
 
     let q = lowerBound(prefix, prefix[pos] + skip, pos, n);
@@ -563,6 +587,11 @@ function walk(doc: SpliceDoc, target: number, rng: () => number): Walk {
       if (close && landing !== "close" && b < doc.penultStart[s]) continue;
       const e = buildSpan(b, landing, pieces, minChars, close);
       if (e <= b || caseConflict(b, e)) continue;
+      if (prevShort && e < n && left[e] === "start") {
+        // 短い文が続く: この語句で閉じると、また短い文になるなら選ばない
+        const chars = sentenceChars + (state !== "start" ? MARK_CHARS : 0) + prefix[e] - prefix[b];
+        if (chars < MIN_SENTENCE_CHARS) continue;
+      }
       found = { b, e };
       break;
     }
@@ -595,8 +624,9 @@ function lowerBound(prefix: number[], value: number, lo: number, hi: number) {
 /**
  * @param targetLength 出力の文字数の目安（空白を除き、(中略) は 4 文字と数える）。
  *   0 以下で (全略)、原文の文字数以上で原文そのまま。
+ * @param natural 自然な文: 短い切れ端の語句、(中略) の多すぎる文、短い文の連続を避ける
  */
-export function splice(doc: SpliceDoc, targetLength: number, seed: number): SpliceResult {
+export function splice(doc: SpliceDoc, targetLength: number, seed: number, natural = true): SpliceResult {
   const total = doc.totalChars;
   if (doc.n === 0 || total === 0 || targetLength >= total) return { kind: "original", outputChars: total };
   if (targetLength <= 0) return { kind: "all", outputChars: MARK_CHARS };
@@ -607,7 +637,7 @@ export function splice(doc: SpliceDoc, targetLength: number, seed: number): Spli
   let best: Walk | null = null;
   let bestScore = Infinity;
   for (let i = 0; i < walks; i++) {
-    const w = walk(doc, targetLength, rng);
+    const w = walk(doc, targetLength, rng, natural);
     if (w.spans.length === 0) continue;
     const score = Math.abs(w.outputChars - targetLength) / Math.max(targetLength, 30) + 0.03 * w.bareJoins;
     if (score < bestScore) {

@@ -30,6 +30,8 @@ before(
 );
 
 const SEEDS = Array.from({ length: 10 }, (_, i) => i + 1);
+/** 「自然な文」のオン・オフ */
+const NATURAL = [true, false];
 
 /** 太宰治『走れメロス』より（青空文庫。パブリックドメイン） */
 const MELOS =
@@ -88,10 +90,10 @@ function positionOf(doc: SpliceDoc, needle: string, from = 0): number {
 }
 
 /** 拾った語句の並びが満たすべき性質 */
-function checkSpans(doc: SpliceDoc, text: string, length: number, seed: number) {
-  const res = splice(doc, length, seed);
+function checkSpans(doc: SpliceDoc, text: string, length: number, seed: number, natural: boolean) {
+  const res = splice(doc, length, seed, natural);
   const out = segmentsToText(renderSplice(doc.tokens, res));
-  const label = `${JSON.stringify(text.slice(0, 30))} L=${length} seed=${seed}: ${out}`;
+  const label = `${JSON.stringify(text.slice(0, 30))} L=${length} seed=${seed} natural=${natural}: ${out}`;
   if (res.kind !== "spans") return { res, out, label };
 
   let prev = -1;
@@ -129,14 +131,16 @@ describe("splice", () => {
   test("文末で終わる／括弧が釣り合う／(前略)・(後略) の位置／原文の部分列", () => {
     for (const text of INPUTS) {
       const doc = prepare(tokensOf(text));
-      for (const length of [1, 10, 20, 40, 80, 150, 300]) {
-        for (const seed of SEEDS) {
-          const { out, label } = checkSpans(doc, text, length, seed);
-          // (中略) を除けば原文の部分列
-          let pos = 0;
-          for (const ch of stripMarks(out).replace(/\s/g, "")) {
-            pos = text.indexOf(ch, pos) + 1;
-            assert.ok(pos > 0, label);
+      for (const natural of NATURAL) {
+        for (const length of [1, 10, 20, 40, 80, 150, 300]) {
+          for (const seed of SEEDS) {
+            const { out, label } = checkSpans(doc, text, length, seed, natural);
+            // (中略) を除けば原文の部分列
+            let pos = 0;
+            for (const ch of stripMarks(out).replace(/\s/g, "")) {
+              pos = text.indexOf(ch, pos) + 1;
+              assert.ok(pos > 0, label);
+            }
           }
         }
       }
@@ -146,11 +150,34 @@ describe("splice", () => {
   test("長い文章では目標の文字数に近い", () => {
     const text = (MELOS + "\n").repeat(40);
     const doc = prepare(tokensOf(text));
-    for (const length of [60, 150, 400, 1500, 6000]) {
-      for (const seed of [1, 2, 3]) {
-        const { res, label } = checkSpans(doc, text, length, seed);
-        assert.equal(res.kind, "spans", label);
-        assert.ok(Math.abs(res.outputChars - length) <= Math.max(10, length * 0.1), `${res.outputChars} ${label}`);
+    for (const natural of NATURAL) {
+      for (const length of [60, 150, 400, 1500, 6000]) {
+        for (const seed of [1, 2, 3]) {
+          const { res, label } = checkSpans(doc, text, length, seed, natural);
+          assert.equal(res.kind, "spans", label);
+          assert.ok(Math.abs(res.outputChars - length) <= Math.max(10, length * 0.1), `${res.outputChars} ${label}`);
+        }
+      }
+    }
+  });
+
+  test("自然な文: 文を閉じない語句は 4 文字以上、1 つの文の (中略) は 4 つまで", () => {
+    const text = (MELOS + "\n").repeat(40);
+    const doc = prepare(tokensOf(text));
+    for (const length of [60, 150, 400, 1500]) {
+      for (const seed of SEEDS) {
+        const { res, label } = checkSpans(doc, text, length, seed, true);
+        if (res.kind !== "spans") continue;
+        let joins = 0;
+        res.spans.forEach((s, k) => {
+          const closes = s.end === doc.n || doc.left[s.end] === "start";
+          if (!closes) assert.ok(doc.prefix[s.end] - doc.prefix[s.start] >= 4, label);
+          if (k > 0 && doc.left[res.spans[k - 1].end] !== "start") joins++;
+          if (closes) {
+            assert.ok(joins <= 4, label);
+            joins = 0;
+          }
+        });
       }
     }
   });

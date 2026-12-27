@@ -15,10 +15,12 @@ import {
   Box,
   Button,
   CircularProgress,
+  FormControlLabel,
   Link,
   Paper,
   Slider,
   Stack,
+  Switch,
   TextField,
   Typography,
 } from "@mui/material";
@@ -189,6 +191,8 @@ export default function WordPatchwork() {
   /** スライダーを動かしている間の値（長文では離すまで targetLength に反映しない） */
   const [dragLength, setDragLength] = useState<number | null>(null);
   const [seed, setSeed] = useState(newSeed);
+  /** 自然な文（短い切れ端の語句、(中略) の多すぎる文、短い文の連続を避ける） */
+  const [natural, setNatural] = useState(true);
   /** 変換中に入力が書き換えられたかを知るための最新の入力 */
   const latestInput = useRef(input);
 
@@ -232,7 +236,7 @@ export default function WordPatchwork() {
     }
     const requestId = ++latestRequest.current;
     setUpdating(true);
-    patchwork(docId, { targetLength: effectiveLength, seed })
+    patchwork(docId, { targetLength: effectiveLength, seed, natural })
       .then((r) => {
         if (requestId === latestRequest.current) setResult(r);
       })
@@ -242,7 +246,7 @@ export default function WordPatchwork() {
       .finally(() => {
         if (requestId === latestRequest.current) setUpdating(false);
       });
-  }, [docId, effectiveLength, seed]);
+  }, [docId, effectiveLength, seed, natural]);
 
   const onInputChange = useCallback((value: string) => {
     setInput(value);
@@ -317,6 +321,10 @@ export default function WordPatchwork() {
             ]}
             valueLabelDisplay="auto"
             valueLabelFormat={(v) => lengthLabel(lengthFromSlider(v, totalChars), totalChars)}
+          />
+          <FormControlLabel
+            control={<Switch checked={natural} onChange={(_, v) => setNatural(v)} />}
+            label="自然な文 (試験的機能)"
           />
         </Box>
 
